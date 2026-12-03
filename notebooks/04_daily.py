@@ -8,7 +8,7 @@ sys.path.append(os.path.abspath(".."))
 from src.config import CATALOG, DATASETS
 from src.ingest.socrata import download
 from src.bronze import load_bronze
-from src.silver import build_silver
+from src.silver import build_silver_crashes
 from src.checks import run_checks
 
 # COMMAND ----------
@@ -16,7 +16,7 @@ from src.checks import run_checks
 since = (dt.date.today() - dt.timedelta(days=30)).isoformat()
 new_rows = download(DATASETS["crashes"], "crashes", where=f"crash_date >= '{since}'")
 load_bronze(spark, "crashes")
-build_silver(spark)
+build_silver_crashes(spark)
 run_checks(spark)
 
 # COMMAND ----------

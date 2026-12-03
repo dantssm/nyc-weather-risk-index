@@ -1,5 +1,6 @@
 """Clean bronze crashes into a typed, deduplicated silver table."""
 
+from delta.tables import DeltaTable
 from pyspark.sql import DataFrame, Window, functions as F
 from src.config import CATALOG
 
@@ -34,21 +35,33 @@ def fix_coordinates(df: DataFrame) -> DataFrame:
     return (df.withColumn("latitude", F.when(in_nyc, F.col("latitude")))
               .withColumn("longitude", F.when(in_nyc, F.col("longitude"))))
 
-def build_silver(spark) -> None:
-    """Clean bronze.crashes and save good rows and rejected rows to silver."""
+def build_silver_crashes(spark) -> None:
+    """Clean new bronze rows and merge them into silver. Builds silver from scratch the first time."""
+    target, quarantine = f"{CATALOG}.silver.crashes", f"{CATALOG}.silver.crashes_quarantine"
     df = spark.table(f"{CATALOG}.bronze.crashes")
-    df = add_timestamp(df)
-    df = fix_types(df)
-    df = fix_coordinates(df)
-    df = df.drop(":updated_at", *DROP_COLS)
+    first_run = not spark.catalog.tableExists(target)
+    if not first_run:
+        seen = spark.table(target).select("_ingested_at").union(spark.table(quarantine).select("_ingested_at"))
+        last = seen.agg(F.max("_ingested_at")).first()[0]
+        df = df.filter(F.col("_ingested_at") > last)
 
-    is_bad = F.col("collision_id").isNull() | F.col("crash_ts").isNull()
-    newest = Window.partitionBy("collision_id").orderBy(F.desc("_ingested_at"))
-    good = (df.filter(~is_bad)
+    df = fix_coordinates(fix_types(add_timestamp(df))).drop(":updated_at", *DROP_COLS)
+    reason = F.when(F.col("collision_id").isNull(), "missing collision_id").when(F.col("crash_ts").isNull(), "bad crash_ts")
+    df = df.withColumn("reason", reason)
+    newest = Window.partitionBy("collision_id").orderBy(F.desc("updated_at"), F.desc("_ingested_at"))
+    good = (df.filter(F.col("reason").isNull())
               .withColumn("_rn", F.row_number().over(newest))
-              .filter("_rn = 1").drop("_rn", "_ingested_at"))
-    bad = df.filter(is_bad)
+              .filter("_rn = 1").drop("_rn", "reason"))
+    bad = df.filter(F.col("reason").isNotNull())
 
-    good.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{CATALOG}.silver.crashes")
-    bad.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(f"{CATALOG}.silver.crashes_quarantine")
-    print(f"silver: {good.count():,} good rows, {bad.count():,} quarantined")
+    if first_run:
+        good.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(target)
+        bad.write.mode("overwrite").option("overwriteSchema", "true").saveAsTable(quarantine)
+    else:
+        (DeltaTable.forName(spark, target).alias("s")
+            .merge(good.alias("n"), "s.collision_id = n.collision_id")
+            .whenMatchedUpdateAll()
+            .whenNotMatchedInsertAll()
+            .execute())
+        bad.write.mode("append").saveAsTable(quarantine)
+    print(f"silver: {good.count():,} rows merged, {bad.count():,} quarantined")

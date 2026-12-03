@@ -7,8 +7,8 @@
 import sys, os
 sys.path.append(os.path.abspath(".."))
 from pyspark.sql import functions as F
-from src.silver import build_silver
+from src.silver import build_silver_crashes
 
 # COMMAND ----------
 
-build_silver(spark)
+build_silver_crashes(spark)
