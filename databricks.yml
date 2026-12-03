@@ -1,0 +1,40 @@
+# Databricks Asset Bundle: the daily crash job as code (exported).
+bundle:
+  name: nyc-weather-risk-index
+
+resources:
+  jobs:
+    nyc_daily_crashes:
+      name: nyc_daily_crashes
+      description: >-
+        **Daily incremental load** of NYC Motor Vehicle Collisions (NYC Open
+        Data, h9gi-nx95).
+
+
+        Runs *daily* at 06:00 America/New_York from GitHub `main`
+        (`notebooks/04_daily`).
+      schedule:
+        quartz_cron_expression: 3 0 6 * * ?
+        timezone_id: America/New_York
+        pause_status: UNPAUSED
+      tasks:
+        - task_key: daily_load
+          notebook_task:
+            notebook_path: notebooks/04_daily
+            source: GIT
+          environment_key: Default
+      git_source:
+        git_url: https://github.com/dantssm/nyc-weather-risk-index
+        git_provider: gitHub
+        git_branch: main
+      queue:
+        enabled: true
+      environments:
+        - environment_key: Default
+          spec:
+            environment_version: "6"
+      performance_target: STANDARD
+
+targets:
+  prod:
+    default: true
