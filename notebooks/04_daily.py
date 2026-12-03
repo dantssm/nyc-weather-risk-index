@@ -5,6 +5,7 @@
 # ///
 import sys, os, datetime as dt
 sys.path.append(os.path.abspath(".."))
+from pyspark.sql import functions as F
 from src.config import CATALOG, DATASETS
 from src.ingest.socrata import download
 from src.bronze import load_bronze
@@ -13,8 +14,8 @@ from src.checks import run_checks
 
 # COMMAND ----------
 
-since = (dt.date.today() - dt.timedelta(days=30)).isoformat()
-new_rows = download(DATASETS["crashes"], "crashes", where=f"crash_date >= '{since}'")
+last = spark.table(f"{CATALOG}.bronze.crashes").agg(F.max(":updated_at")).first()[0]
+new_rows = download(DATASETS["crashes"], "crashes", where=f":updated_at > '{last}'")
 load_bronze(spark, "crashes")
 build_silver_crashes(spark)
 run_checks(spark)
