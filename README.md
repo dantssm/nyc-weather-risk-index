@@ -1,1 +1,38 @@
 # Weather Risk Index for Motor Insurance in NYC
+
+A Big Data course project (Track 1: Data Engineering, Analytics & ML). We combine NYC police crash records with hourly historical weather to show under which weather conditions, at which times of day and in which boroughs crashes with injuries are more frequent and more severe.
+
+The pipeline runs on Databricks Free Edition and stores everything as Delta tables in Unity Catalog, in medallion layers (landing, bronze, silver, gold). A scheduled job loads new data every day.
+
+Full documentation: [docs/documentation.md](docs/documentation.md). Who did what: [docs/responsibilities.md](docs/responsibilities.md).
+
+## Repository
+
+```
+src/
+  config.py           shared settings
+  ingest/socrata.py   NYC Open Data download
+  bronze.py           landing files -> bronze (Auto Loader)
+  silver.py           bronze -> silver + quarantine
+  checks.py           data quality checks
+notebooks/
+  databricks_setup.py catalog, schemas, volume, permissions
+  01_initial_load.py  full history download
+  02_bronze.py        first bronze load
+  03_silver.py        first silver build
+  04_daily.py         daily job
+databricks.yml        the scheduled job as code
+docs/                 documentation
+```
+
+## How to run
+
+1. Import the repository into a Databricks workspace (Git folder).
+2. Run `notebooks/databricks_setup.py` once to create the catalog, schemas, volume and permissions.
+3. Run `01_initial_load`, `02_bronze` and `03_silver` once, in that order.
+4. Deploy the daily job: `databricks bundle deploy`. It runs `04_daily` every day at 06:00 New York time from the `main` branch.
+
+## Data sources
+
+- [NYC Motor Vehicle Collisions - Crashes](https://data.cityofnewyork.us/Public-Safety/Motor-Vehicle-Collisions-Crashes/h9gi-nx95), NYPD, NYC Open Data
+- [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api), CC BY 4.0
