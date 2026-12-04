@@ -1,3 +1,4 @@
 # Runs on Databricks serverless, these come preinstalled there.
 pyspark
 delta-spark
+requests

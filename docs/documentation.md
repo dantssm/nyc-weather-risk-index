@@ -231,7 +231,7 @@ One row per silver crash (left join: no crash is lost, every silver column is ke
 | `cell_id`, `weather_source` | Which weather cell and why |
 | all weather variables and the `weather_hourly` features | Weather of that cell and hour |
 | `hour_of_day`, `day_of_week` | Local time features |
-| `has_injury` | At least one person injured or killed (the model target) |
+| `has_injury` | At least one person injured or killed (the model target); a missing count is treated as 0 |
 | `_crash_ingested_at`, `_weather_ingested_at` | Lineage, also used for incremental updates |
 
 **Incremental update.** The first run builds the table from all of silver. Later runs recompute and `MERGE` (on `collision_id`) only:
@@ -256,9 +256,9 @@ Each run:
 2. **Bronze:** Auto Loader picks up only the new files.
 3. **Silver:** the new rows are cleaned and merged into silver (2.5).
 4. **Quality checks** (2.9). If any check fails, the job fails and Databricks marks the run as failed.
-5. **Run log:** one row in `logs.pipeline_runs` with run time, rows downloaded, silver row count and status.
-6. **Weather:** downloads the last 14 days for all cells, loads them into bronze, merges them into silver, rebuilds `gold.weather_hourly` and updates `gold.crashes_weather` (2.6, 2.7).
-7. **Weather quality checks** (2.9). A failure fails the job.
+5. **Weather:** downloads the last 14 days for all cells, loads them into bronze, merges them into silver, rebuilds `gold.weather_hourly` and updates `gold.crashes_weather` (2.6, 2.7).
+6. **Weather quality checks** (2.9). A failure fails the job.
+7. **Run log:** one row in `logs.pipeline_runs` with run time, rows downloaded, silver row count and status. It is written last, so it exists only when every step succeeded.
 
 ### 2.9 Data quality and monitoring
 
