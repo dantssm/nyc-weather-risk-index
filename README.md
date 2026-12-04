@@ -15,12 +15,17 @@ src/
   bronze.py           landing files -> bronze (Auto Loader)
   silver.py           bronze -> silver + quarantine
   checks.py           data quality checks
+  ingest/open_meteo.py  Open-Meteo weather download
+  weather.py          weather cells, silver weather, gold weather features
+  gold.py             timezone alignment + crash-weather join
+  weather_checks.py   weather and join quality checks
 notebooks/
   databricks_setup.py catalog, schemas, volume, permissions
   01_initial_load.py  full history download
   02_bronze.py        first bronze load
   03_silver.py        first silver build
   04_daily.py         daily job
+  05_weather_initial.py  weather cells, weather history, first join
 databricks.yml        the scheduled job as code
 docs/                 documentation
 ```
@@ -29,7 +34,7 @@ docs/                 documentation
 
 1. Import the repository into a Databricks workspace (Git folder).
 2. Run `notebooks/databricks_setup.py` once to create the catalog, schemas, volume and permissions.
-3. Run `01_initial_load`, `02_bronze` and `03_silver` once, in that order.
+3. Run `01_initial_load`, `02_bronze`, `03_silver` and `05_weather_initial` once, in that order (`05` takes about 80 minutes because of the weather API limit, and can be re-run if it stops).
 4. Deploy the daily job: `databricks bundle deploy`. It runs `04_daily` every day at 06:00 New York time from the `main` branch.
 
 ## Data sources
