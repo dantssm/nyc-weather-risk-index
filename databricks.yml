@@ -8,7 +8,7 @@ resources:
       name: nyc_daily_crashes
       description: >-
         **Daily incremental load** of NYC Motor Vehicle Collisions (NYC Open
-        Data, h9gi-nx95).
+        Data, h9gi-nx95), hourly weather (Open-Meteo) and the crash-weather join.
 
 
         Runs *daily* at 06:00 America/New_York from GitHub `main`
