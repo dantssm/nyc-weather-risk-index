@@ -23,12 +23,6 @@ load_bronze(spark, "crashes")
 build_silver_crashes(spark)
 run_checks(spark)
 
-# COMMAND ----------
-
-silver = spark.table(f"{CATALOG}.silver.crashes").count()
-spark.createDataFrame([(dt.datetime.now(), new_rows, silver, "ok")],
-                      "run_at timestamp, downloaded int, silver_rows long, status string") \
-     .write.mode("append").saveAsTable(f"{CATALOG}.logs.pipeline_runs")
 
 # COMMAND ----------
 
@@ -39,3 +33,11 @@ build_silver_weather(spark)
 build_gold_weather_hourly(spark)
 build_gold_crashes_weather(spark)
 run_weather_checks(spark)
+
+# COMMAND ----------
+
+# Run log last, so it is written only when every step above succeeded
+silver = spark.table(f"{CATALOG}.silver.crashes").count()
+spark.createDataFrame([(dt.datetime.now(), new_rows, silver, "ok")],
+                      "run_at timestamp, downloaded int, silver_rows long, status string") \
+     .write.mode("append").saveAsTable(f"{CATALOG}.logs.pipeline_runs")

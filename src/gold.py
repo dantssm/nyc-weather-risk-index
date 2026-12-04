@@ -37,7 +37,10 @@ def assign_cells(spark, crashes: DataFrame) -> DataFrame:
     Manhattan cell for the whole city. `weather_source` says which rule was used."""
     cells = spark.table(f"{CATALOG}.silver.weather_cells")
     home = (cells.select(F.col("cell_id").alias("_home_cell"), F.explode("home_of_boroughs").alias("borough")))
-    city = home.filter(F.col("borough") == "MANHATTAN").first()["_home_cell"]
+    city_row = home.filter(F.col("borough") == "MANHATTAN").first()
+    if city_row is None:   # should not happen with real data; fall back to the cell with most crashes
+        city_row = cells.orderBy(F.desc("crashes")).select(F.col("cell_id").alias("_home_cell")).first()
+    city = city_row["_home_cell"]
     df = nearest_cell(crashes, cells, "collision_id").join(F.broadcast(home), "borough", "left")
     source = (F.when(F.col("cell_id").isNotNull(), "coordinates")
                .when(F.col("_home_cell").isNotNull(), "borough")
@@ -59,11 +62,12 @@ def join_weather(spark, crashes: DataFrame) -> DataFrame:
     df = assign_cells(spark, align_times(crashes))
     df = (df.join(weather, ["cell_id", "weather_hour_utc"], "left")
             .join(prev, ["cell_id", "weather_hour_utc"], "left"))
-    injured = F.col("number_of_persons_injured") + F.col("number_of_persons_killed")
+    # A missing count means 0; otherwise one null count would make the sum null and hide the other.
+    injured = F.coalesce("number_of_persons_injured", F.lit(0)) + F.coalesce("number_of_persons_killed", F.lit(0))
     return (df.withColumnRenamed("_ingested_at", "_crash_ingested_at")
               .withColumn("hour_of_day", F.split("crash_time", ":")[0].try_cast("int"))
               .withColumn("day_of_week", F.date_format("crash_date", "E"))
-              .withColumn("has_injury", F.coalesce(injured, F.lit(0)) > 0))
+              .withColumn("has_injury", injured > 0))
 
 
 def build_gold_crashes_weather(spark) -> None:
