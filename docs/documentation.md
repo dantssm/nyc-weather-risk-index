@@ -58,8 +58,11 @@ nyc_weather_risk
 ├── silver
 │   ├── crashes
 │   ├── crashes_quarantine
+│   ├── weather_cells
 │   └── weather
 ├── gold
+│   ├── weather_hourly
+│   └── crashes_weather
 └── logs
     ├── pipeline_runs
     └── quality_checks
@@ -75,16 +78,21 @@ nyc_weather_risk
 
 | File | What it does |
 |---|---|
-| `src/config.py` | Shared settings: catalog name, landing path, dataset ids, page size |
+| `src/config.py` | Shared settings: catalog name, landing path, dataset ids, page size, weather variables and limits |
 | `src/ingest/socrata.py` | Downloads data from the NYC Open Data API |
 | `src/bronze.py` | Loads new landing files into bronze (Auto Loader) |
 | `src/silver.py` | Cleans bronze into silver and quarantine |
 | `src/checks.py` | Data quality checks on silver |
+| `src/ingest/open_meteo.py` | Downloads hourly weather from the Open-Meteo Historical Weather API |
+| `src/weather.py` | Weather grid cells, silver weather, gold weather features |
+| `src/gold.py` | Timezone alignment and the crash-weather join |
+| `src/weather_checks.py` | Data quality checks on weather and the join |
 | `notebooks/databricks_setup.py` | Creates the catalog, schemas, volume and permissions (run once) |
 | `notebooks/01_initial_load.py` | Downloads the full history (run once) |
 | `notebooks/02_bronze.py` | First bronze load |
 | `notebooks/03_silver.py` | First silver build |
 | `notebooks/04_daily.py` | The daily job: all steps end to end |
+| `notebooks/05_weather_initial.py` | Weather cells, full weather history and the first join (run once) |
 | `databricks.yml` | The scheduled job, as code |
 | `requirements.txt` | Python dependencies |
 
@@ -130,7 +138,108 @@ Each batch goes through these steps:
 
 ### 2.6 Weather and the crash-weather join
 
+**Source.** [Open-Meteo Historical Weather API](https://open-meteo.com/en/docs/historical-weather-api) (`archive-api.open-meteo.com`), no API key. With the default `best_match` setting it combines ECMWF reanalysis (ERA5, ERA5-Land) and the ECMWF IFS model on a grid of about 7 km (0.07° of latitude).
+
+**Variables (10).** `temperature_2m` (°C), `relative_humidity_2m` (%), `precipitation`, `rain` (mm), `snowfall` (cm), `snow_depth` (m), `weather_code` (WMO), `cloud_cover` (%), `wind_speed_10m`, `wind_gusts_10m` (km/h). Open-Meteo counts a request with more than 10 variables as more than one API call, so we stop at 10. Visibility is not available in the historical data, so fog is approximated (see below).
+
+#### Grid cells (`silver.weather_cells`)
+
+Open-Meteo snaps any requested point to the nearest grid cell, so the real unit of weather is the cell, not the point. `discover_cells` in `src/weather.py`:
+
+1. Sends a dense set of points over the NYC box (every 0.035°, half the grid spacing, so no cell is missed) in one cheap request for a single day. About 220 points fall into 36 distinct cells.
+2. Assigns every crash with coordinates to its nearest cell and keeps only cells that are nearest for at least 500 crashes. This drops cells over water and New Jersey.
+3. Picks a **home cell** for each borough: the cell with most of that borough's crashes.
+
+Weather is then downloaded once per kept cell, never per crash. This is why the API limit is not the main difficulty.
+
+**Example of why cells matter:** the centre of Manhattan (40.78, -73.97) snaps to a cell centred in New Jersey (40.81, -74.02), because Manhattan lies between cell centres. Requesting one point per borough would quietly use New Jersey weather for Manhattan; assigning crashes to their nearest cell avoids hiding this.
+
+#### Ingestion (`src/ingest/open_meteo.py`)
+
+- **One request per year for all cells at once** (Open-Meteo accepts lists of coordinates). Each cell is requested by the point that found it during discovery (`req_lat`, `req_lon`), not by its centre: near the coast a cell's own centre can snap to a neighbouring cell (found on the real data for the cell at 40.5975, -73.7058). The code checks that every response comes back for the expected cell and stops if not.
+- Times are requested in **UTC** (`timezone=GMT`). UTC has no daylight saving time, so every hour exists exactly once.
+- Each cell's response is saved as one JSON line in the landing volume, exactly as returned plus `_cell_id`, the requested period and the request time: `landing/weather/history/<start>_<end>.json` for the initial load, `landing/weather/<run time>/<start>_<end>.json` for daily runs.
+- **API limits.** The free tier allows 600 calls per minute, 5,000 per hour and 10,000 per day, and a long request counts as several calls (one per 14 days per location). The full history is about 5,000 calls, so the downloader waits after each request to stay under 4,000 calls per hour (the initial load takes about 80 minutes). On HTTP 429 it waits and retries; if the daily limit is reached it stops with a clear message.
+- **Resumable.** Years already on disk are skipped, so a stopped initial load continues where it ended.
+- **Daily runs** re-download the last 14 days. The newest days come from a forecast model and are replaced by reanalysis about 5 days later, so recent values change; re-downloading picks up the corrections. If the job has not run for more than 14 days, the window starts at the last day in silver, so no gap appears.
+
+**Bronze.** The same Auto Loader function as crashes (`load_bronze(spark, "weather")`) loads new files into `bronze.weather`, one row per cell and request, all as text.
+
+#### Silver (`silver.weather`)
+
+`build_silver_weather` is incremental like the crash silver:
+
+1. Takes only bronze rows newer than anything already in silver (`_ingested_at`).
+2. Explodes the hourly arrays into **one row per cell and UTC hour** (`cell_id`, `time_utc`) and casts values with `try_cast`.
+3. Drops hours where every value is null (not yet available).
+4. Keeps the newest download for each cell and hour, then `MERGE`s on (`cell_id`, `time_utc`). Revised values replace older ones.
+
+#### Timezone alignment
+
+Crash times are NYC wall-clock time with no timezone; weather is in UTC. `align_times` in `src/gold.py`:
+
+- Rebuilds the wall-clock time from the source text (`crash_date` + `crash_time`), so the result does not depend on the Spark session timezone that was active when silver was built.
+- Converts it to UTC with `to_utc_timestamp(..., "America/New_York")`: +5 hours in winter (EST), +4 in summer (EDT). This is `crash_ts_utc`.
+- **Which weather hour.** Crashes are joined with weather by place and **the hour the crash happened in**. Open-Meteo stamps precipitation, rain and snowfall at the **end** of the hour they fell in; temperature, humidity, wind and cloud cover are values at that moment. So a crash at 17:30 UTC takes the row stamped 18:00 UTC (`weather_hour_utc`): the rain of 17:00–18:00, the hour of the crash. Hourly data cannot say whether that rain fell before or after 17:30, and the hour the crash is in is the best estimate of "was it raining at the time". It also matches `gold.weather_hourly`, where each hour is counted under its own condition, so crashes per hour of rain are counted consistently. Temperature and wind come from up to 30 minutes after the crash, but change little in that time.
+- **Previous hour.** The hour before (row 17:00, entirely before the crash) is joined too, as `condition_prev_hour`, `precipitation_prev_hour`, `snowfall_prev_hour`, `precip_3h_prev_hour`, `roads_wet_prev_hour` and `temperature_2m_prev_hour`. A model that must use only information from before the crash can use these instead.
+- **Wet roads after rain.** A crash at 18:30 after rain from 17:00 to 18:00 gets the condition of 18:00–19:00 (for example `dry`), but `precip_3h` covers 16:00–19:00, so `roads_wet` is true: dry weather, wet roads.
+- **Daylight saving time.** Two local hours a year cannot be converted exactly, and are marked in `dst_note`:
+  - `ambiguous`: on the first Sunday of November 01:00–01:59 happens twice. Spark takes the first (EDT) one; the source cannot tell which was meant.
+  - `nonexistent`: on the second Sunday of March 02:00–02:59 does not exist. Spark moves it one hour forward. Such records are most likely entry errors.
+
+  These are tiny shares of the data and are kept; the analysis can exclude them with `dst_note IS NULL`.
+
+#### Choosing each crash's cell
+
+`assign_cells` in `src/gold.py`, recorded in `weather_source`:
+
+| `weather_source` | Rule |
+|---|---|
+| `coordinates` | Nearest cell to the crash's latitude/longitude |
+| `borough` | No coordinates: the borough's home cell |
+| `citywide` | Neither: the Manhattan home cell. Weather is strongly correlated across the city, so this is a reasonable fallback, and the column lets the analysis exclude these rows |
+
+Distance uses latitude and longitude scaled by cos(40.7°), because a degree of longitude is about 25% shorter than a degree of latitude at NYC.
+
 ### 2.7 Gold layer
+
+#### `gold.weather_hourly`
+
+Every cell and hour from silver with features added. It is small (cells × hours, about 1.8 million rows), so it is rebuilt on every run, which keeps the rolling features right after revisions.
+
+| Column | Meaning |
+|---|---|
+| `precip_3h`, `precip_24h` | Precipitation over the last 3 / 24 hours (wet roads stay wet after rain stops) |
+| `snowfall_24h` | Snowfall over the last 24 hours |
+| `temp_change_3h` | Temperature change over the last 3 hours |
+| `condition` | One label, first match wins: `snow` (snowfall ≥ 0.1 cm), `heavy_rain` (≥ 4 mm/h), `rain` (≥ 0.2 mm/h), `fog` (humidity ≥ 97% or WMO fog code), `dry` |
+| `is_freezing` | Temperature ≤ 0 °C |
+| `is_windy` | Gusts ≥ 50 km/h |
+| `roads_wet` | At least 0.2 mm in the last 3 hours |
+| `time_local` | The hour in NYC time, for reading |
+
+This table is also the **exposure** table: it says how many hours each condition lasted. Crash counts alone mostly reflect how common a condition is (most hours are dry); dividing crashes by hours of the same condition gives crash rates, which is what the risk index compares. The rain threshold is above 0 because reanalysis data contains many hours of trace drizzle (0.1 mm).
+
+#### `gold.crashes_weather`
+
+One row per silver crash (left join: no crash is lost, every silver column is kept), plus:
+
+| Column | Meaning |
+|---|---|
+| `crash_ts_utc`, `weather_hour_utc`, `dst_note` | Timezone alignment (2.6) |
+| `*_prev_hour` | Condition, precipitation, snowfall, 3-hour precipitation, wet roads and temperature of the hour before the crash's hour (2.6) |
+| `cell_id`, `weather_source` | Which weather cell and why |
+| all weather variables and the `weather_hourly` features | Weather of that cell and hour |
+| `hour_of_day`, `day_of_week` | Local time features |
+| `has_injury` | At least one person injured or killed (the model target) |
+| `_crash_ingested_at`, `_weather_ingested_at` | Lineage, also used for incremental updates |
+
+**Incremental update.** The first run builds the table from all of silver. Later runs recompute and `MERGE` (on `collision_id`) only:
+
+- crashes that are new or corrected in silver since the last build (`_ingested_at` newer than the newest `_crash_ingested_at`), and
+- crashes at or after the earliest weather hour that changed since the last build. This covers revised recent weather, and the newest crashes, which get their weather once it exists.
+
+If the cell list is ever rebuilt, drop `gold.crashes_weather` so the next run rebuilds it from scratch.
 
 ### 2.8 Automation
 
@@ -148,6 +257,8 @@ Each run:
 3. **Silver:** the new rows are cleaned and merged into silver (2.5).
 4. **Quality checks** (2.9). If any check fails, the job fails and Databricks marks the run as failed.
 5. **Run log:** one row in `logs.pipeline_runs` with run time, rows downloaded, silver row count and status.
+6. **Weather:** downloads the last 14 days for all cells, loads them into bronze, merges them into silver, rebuilds `gold.weather_hourly` and updates `gold.crashes_weather` (2.6, 2.7).
+7. **Weather quality checks** (2.9). A failure fails the job.
 
 ### 2.9 Data quality and monitoring
 
@@ -161,6 +272,19 @@ Each run:
 | `dates_in_range` | `crash_date` between 2012-07-01 and today |
 | `coords_in_nyc` | fewer than 1% of rows with coordinates fall outside NYC |
 
+`src/weather_checks.py` runs after the weather steps and writes to the same table:
+
+| Check | Rule |
+|---|---|
+| `weather_not_empty` | silver weather has rows |
+| `weather_all_cells` | every cell in `weather_cells` has weather |
+| `weather_no_duplicates` | one row per cell and hour |
+| `weather_no_gaps` | for each cell, every hour between its first and last is present |
+| `weather_values_in_range` | temperature -40 to 50 °C, humidity 0–100%, precipitation 0–200 mm/h, gusts 0–250 km/h |
+| `join_keeps_all_crashes` | gold has as many rows as silver crashes |
+| `join_no_duplicate_ids` | each `collision_id` appears once in gold |
+| `join_coverage` | at least 99% of crashes older than a week have weather |
+
 Together with `logs.pipeline_runs` this gives a history of every run: how much data came in, how big silver is, and whether quality held.
 
 ### 2.10 Design decisions and limitations
@@ -171,6 +295,10 @@ Together with `logs.pipeline_runs` this gives a history of every run: how much d
 - **Silver merge.** Silver is merged, not rebuilt, so a daily run touches only the changed rows. To rebuild silver from scratch, drop `silver.crashes` and `silver.crashes_quarantine`, and the next run takes the first-run path.
 - **Failed runs.** `logs.pipeline_runs` is written only when a run succeeds; failed runs are visible in the Databricks job run history and in `logs.quality_checks`.
 - **No timezone in source.** Crash times are NYC local time without a timezone; this is handled in the weather join (2.6).
+- **Weather is per grid cell, not per crash site.** A 7 km cell is an approximation of the conditions at the crash; local showers can be missed. NYC is small and weather is strongly correlated across it, so the error is limited, but the results describe conditions in the area, not at the exact spot.
+- **Reanalysis, not station data.** Open-Meteo values are modelled, not measured at a station. They are complete (no missing hours) and consistent over 2012–today, which station data often is not, but they smooth out short heavy showers.
+- **No visibility.** The historical API has no visibility, and reanalysis rarely produces fog codes, so fog is approximated by humidity ≥ 97%.
+- **Session timezone.** The weather code sets the Spark session timezone to UTC, so all UTC timestamps show as stored.
 
 ### 2.11 Dependencies
 

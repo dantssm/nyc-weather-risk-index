@@ -18,6 +18,15 @@
 
 ## Anastasia Kurylets
 
+- Weather grid cells covering NYC and each borough's home cell (`src/weather.py`, `silver.weather_cells`)
+- Weather download from the Open-Meteo API: batching, rate limiting, resumable initial load, daily re-download of revised days (`src/ingest/open_meteo.py`)
+- Silver weather: one row per cell and UTC hour, incremental merge (`src/weather.py`)
+- Timezone alignment of crash times (NYC local time, DST) with UTC weather (`src/gold.py`)
+- The crash-weather join and its incremental update (`src/gold.py`, `gold.crashes_weather`)
+- Hourly weather features and condition labels (`gold.weather_hourly`)
+- Weather and join quality checks (`src/weather_checks.py`)
+- Weather initial load notebook and weather steps in the daily job (`notebooks/05_weather_initial.py`, `notebooks/04_daily.py`)
+
 ## Viktoria Toporovska
 
 ## Viktoria Markus
