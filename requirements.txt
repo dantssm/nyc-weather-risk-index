@@ -2,3 +2,12 @@
 pyspark
 delta-spark
 requests
+pyspark
+delta-spark
+requests
+numpy        
+pandas       
+matplotlib   
+scipy 
+%pip install statsmodels
+statsmodels 
