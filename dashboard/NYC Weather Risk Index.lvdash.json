@@ -851,7 +851,7 @@
                   "lines": [
                     "**Interpretation**\n",
                     "\n",
-                    "- ROC AUC 0.56 vs 0.50 for the naive baseline; Brier score and log loss are also better than the baseline.\n",
+                    "- ROC AUC 0.64 vs 0.50 for the naive baseline; Brier score and log loss are also better than the baseline.\n",
                     "- Accuracy equals the naive accuracy: predicted probabilities stay below 0.5, so the model is useful for ranking risk, not as a yes/no classifier.\n",
                     "- Hour of day and place are the strongest features; weather adds little.\n",
                     "- Consistent with the analysis: weather changes how often crashes happen (Weather Risk Index), but barely predicts whether a single crash involves injuries.\n",
