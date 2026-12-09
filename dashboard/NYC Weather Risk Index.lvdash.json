@@ -1,0 +1,3345 @@
+{
+  "datasets": [
+    {
+      "name": "a57e4997",
+      "displayName": "kpi",
+      "queryLines": [
+        "-- dataset: kpi\n",
+        "SELECT count(*)                          AS crashes,\n",
+        "       avg(cast(has_injury AS int))      AS injury_share,\n",
+        "       sum(coalesce(number_of_persons_injured, 0)) AS persons_injured,\n",
+        "       date_format(max(crash_date), 'd MMM yyyy') AS last_day\n",
+        "FROM nyc_weather_risk.gold.crashes_weather;"
+      ]
+    },
+    {
+      "name": "fae41c5a",
+      "displayName": "monthly",
+      "queryLines": [
+        "-- dataset: monthly\n",
+        "SELECT date_trunc('MONTH', crash_date)   AS month,\n",
+        "       coalesce(borough, 'UNKNOWN')      AS borough,\n",
+        "       count(*)                          AS crashes,\n",
+        "       count_if(has_injury)              AS injury_crashes\n",
+        "FROM nyc_weather_risk.gold.crashes_weather\n",
+        "WHERE crash_date >= '2016-01-01' AND crash_date < date_trunc('MONTH', current_date())\n",
+        "GROUP BY ALL;"
+      ]
+    },
+    {
+      "name": "faccad62",
+      "displayName": "crash_map",
+      "queryLines": [
+        "-- dataset: crash_map  (coordinates rounded to ~100 m so the map stays fast)\n",
+        "SELECT round(latitude, 3)                AS lat,\n",
+        "       round(longitude, 3)               AS lon,\n",
+        "       coalesce(borough, 'UNKNOWN')      AS borough,\n",
+        "       condition,\n",
+        "       date_trunc('MONTH', crash_date)   AS month,\n",
+        "       count(*)                          AS crashes,\n",
+        "       avg(cast(has_injury AS int))      AS injury_share\n",
+        "FROM nyc_weather_risk.gold.crashes_weather\n",
+        "WHERE latitude IS NOT NULL AND crash_date >= '2016-01-01'\n",
+        "GROUP BY ALL;"
+      ]
+    },
+    {
+      "name": "e73b2813",
+      "displayName": "risk_citywide",
+      "queryLines": [
+        "-- dataset: risk_citywide  (headline bar chart: all NYC, all day)\n",
+        "SELECT condition, borough_hours, crashes, injury_crashes,\n",
+        "       round(injury_risk_index, 2)      AS injury_risk_vs_dry,\n",
+        "       round(injury_risk_index_low, 2)  AS ci_low,\n",
+        "       round(injury_risk_index_high, 2) AS ci_high,\n",
+        "       round(frequency_index, 2)        AS crash_freq_vs_dry,\n",
+        "       round(severity_index, 2)         AS severity_vs_dry\n",
+        "FROM nyc_weather_risk.gold.risk_index\n",
+        "WHERE borough = 'ALL NYC' AND time_of_day = '0 All day'\n",
+        "ORDER BY injury_risk_index DESC;"
+      ]
+    },
+    {
+      "name": "29d025ad",
+      "displayName": "risk_heatmap",
+      "queryLines": [
+        "-- dataset: risk_heatmap  (time of day x weather, filter by borough; ALL NYC = whole city)\n",
+        "SELECT borough, time_of_day, condition,\n",
+        "       round(injury_risk_index, 2) AS injury_risk_vs_dry,\n",
+        "       crashes\n",
+        "FROM nyc_weather_risk.gold.risk_index\n",
+        "WHERE time_of_day <> '0 All day' AND NOT low_exposure;\n"
+      ]
+    },
+    {
+      "name": "439d08e0",
+      "displayName": "risk_lookup",
+      "queryLines": [
+        "-- dataset: risk_lookup  (\"calculator\": pick borough, time of day, weather)\n",
+        "SELECT borough, time_of_day, condition, borough_hours, crashes,\n",
+        "       round(injury_risk_index, 2)      AS injury_risk_vs_dry,\n",
+        "       round(injury_risk_index_low, 2)  AS ci_low,\n",
+        "       round(injury_risk_index_high, 2) AS ci_high,\n",
+        "       round(frequency_index, 2)        AS crash_freq_vs_dry,\n",
+        "       round(severity_index, 2)         AS severity_vs_dry,\n",
+        "       round(injury_share, 3)           AS injury_share,\n",
+        "       low_exposure\n",
+        "FROM nyc_weather_risk.gold.risk_index;"
+      ]
+    },
+    {
+      "name": "ebc28c6c",
+      "displayName": "model_metrics",
+      "queryLines": [
+        "-- dataset: model_metrics\n",
+        "SELECT model, split, metric, round(value, 4) AS value, model_version, run_at\n",
+        "FROM nyc_weather_risk.gold.model_metrics\n",
+        "ORDER BY split, metric, model;"
+      ]
+    },
+    {
+      "name": "42f07c1e",
+      "displayName": "model_test_kpi",
+      "queryLines": [
+        "-- dataset: model_test_kpi  (counters for the chosen model on the test period)\n",
+        "SELECT max(CASE WHEN metric = 'roc_auc'   THEN value END) AS roc_auc,\n",
+        "       max(CASE WHEN metric = 'pr_auc'    THEN value END) AS pr_auc,\n",
+        "       max(CASE WHEN metric = 'brier'     THEN value END) AS brier,\n",
+        "       max(CASE WHEN metric = 'base_rate' THEN value END) AS base_rate,\n",
+        "       max(CASE WHEN metric = 'accuracy'  THEN value END) AS accuracy,\n",
+        "       max(CASE WHEN metric = 'naive_accuracy' THEN value END) AS naive_accuracy,\n",
+        "       max(model)                                         AS model,\n",
+        "       max(model_version)                                 AS model_version\n",
+        "FROM nyc_weather_risk.gold.model_metrics\n",
+        "WHERE split = 'test' AND model <> 'dummy_prior';"
+      ]
+    },
+    {
+      "name": "cdfd15f0",
+      "displayName": "model_lift",
+      "queryLines": [
+        "-- dataset: model_lift  (calibration + lift by decile of predicted risk)\n",
+        "SELECT decile, crashes, round(avg_pred, 4) AS avg_pred, round(injury_share, 4) AS injury_share, round(lift, 2) AS lift\n",
+        "FROM nyc_weather_risk.gold.model_lift;\n"
+      ]
+    },
+    {
+      "name": "7bab7714",
+      "displayName": "feature_importance",
+      "queryLines": [
+        "-- dataset: feature_importance\n",
+        "SELECT feature, round(importance, 4) AS importance, round(std, 4) AS std\n",
+        "FROM nyc_weather_risk.gold.model_feature_importance;"
+      ]
+    },
+    {
+      "name": "5f684ae1",
+      "displayName": "pred_segments",
+      "queryLines": [
+        "-- dataset: pred_segments  (predicted vs actual injury share, test period; condition = weather of the hour before)\n",
+        "SELECT borough, condition, count(*) AS crashes,\n",
+        "       round(avg(p_injury), 3) AS predicted, round(avg(label), 3) AS actual\n",
+        "FROM nyc_weather_risk.gold.injury_predictions\n",
+        "GROUP BY ALL\n",
+        "ORDER BY crashes DESC;"
+      ]
+    },
+    {
+      "name": "a5c95e74",
+      "displayName": "quality",
+      "queryLines": [
+        "-- dataset: quality  (latest result of each check)\n",
+        "SELECT `check`, passed, run_at\n",
+        "FROM nyc_weather_risk.logs.quality_checks\n",
+        "QUALIFY row_number() OVER (PARTITION BY `check` ORDER BY run_at DESC) = 1;"
+      ]
+    },
+    {
+      "name": "28a7985a",
+      "displayName": "pipeline_runs",
+      "queryLines": [
+        "-- dataset: pipeline_runs\n",
+        "SELECT run_at, downloaded, silver_rows, status\n",
+        "FROM nyc_weather_risk.logs.pipeline_runs;"
+      ]
+    },
+    {
+      "name": "9293d0b7",
+      "displayName": "by_hour",
+      "queryLines": [
+        "-- dataset: by_hour\n",
+        "SELECT hour_of_day, count(*) AS crashes, avg(cast(has_injury AS int)) AS injury_share\n",
+        "FROM nyc_weather_risk.gold.crashes_weather\n",
+        "WHERE crash_date >= '2021-01-01' AND trim(crash_time) NOT IN ('0:00', '00:00')\n",
+        "GROUP BY hour_of_day"
+      ]
+    },
+    {
+      "name": "f36ccf4e",
+      "displayName": "by_borough",
+      "queryLines": [
+        "-- dataset: by_borough\n",
+        "SELECT coalesce(borough, 'UNKNOWN') AS borough, count(*) AS crashes, avg(cast(has_injury AS int)) AS injury_share\n",
+        "FROM nyc_weather_risk.gold.crashes_weather\n",
+        "WHERE crash_date >= '2021-01-01'\n",
+        "GROUP BY ALL"
+      ]
+    },
+    {
+      "name": "by_year",
+      "displayName": "by_year",
+      "config": {
+        "version": "1.1",
+        "source": "-- dataset: by_year\nSELECT year(crash_date) AS year, count(*) AS crashes, avg(cast(has_injury AS int)) AS injury_share\nFROM nyc_weather_risk.gold.crashes_weather\nGROUP BY ALL\nORDER BY year",
+        "dimensions": [
+          {
+            "expr": "source.*"
+          }
+        ],
+        "measures": [
+          {
+            "name": "count",
+            "expr": "COUNT(*)",
+            "displayName": "Count",
+            "comment": "Represents the total number of rows in the dataset. Use this measure to count all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "week_hour",
+      "displayName": "week_hour",
+      "config": {
+        "version": "1.1",
+        "source": "-- dataset: week_hour  (crashes by day of week and hour, 2021+; 00:00 placeholder times excluded)\nSELECT CASE dayofweek(crash_date) WHEN 2 THEN '1 Mon' WHEN 3 THEN '2 Tue'\n  WHEN 4 THEN '3 Wed' WHEN 5 THEN '4 Thu' WHEN 6 THEN '5 Fri' WHEN 7 THEN '6 Sat'\n  ELSE '7 Sun' END AS day,\n       hour_of_day,\n       count(*) AS crashes\nFROM nyc_weather_risk.gold.crashes_weather\nWHERE crash_date >= '2021-01-01' AND trim(crash_time) NOT IN ('0:00', '00:00')\nGROUP BY ALL",
+        "dimensions": [
+          {
+            "expr": "source.*"
+          }
+        ],
+        "measures": [
+          {
+            "name": "count",
+            "expr": "COUNT(*)",
+            "displayName": "Count",
+            "comment": "Represents the total number of rows in the dataset. Use this measure to count all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "risk_measures",
+      "displayName": "risk_measures",
+      "config": {
+        "version": "1.1",
+        "source": "-- dataset: risk_measures  (long format: one row per condition x measure, all NYC, all day)\nSELECT condition, '1 Injury crashes' AS measure, round(injury_risk_index, 2) AS value\nFROM nyc_weather_risk.gold.risk_index\nWHERE borough = 'ALL NYC' AND time_of_day = '0 All day'\nUNION ALL\nSELECT condition, '2 Crash frequency' AS measure, round(frequency_index, 2) AS value\nFROM nyc_weather_risk.gold.risk_index\nWHERE borough = 'ALL NYC' AND time_of_day = '0 All day'\nUNION ALL\nSELECT condition, '3 Severity' AS measure, round(severity_index, 2) AS value\nFROM nyc_weather_risk.gold.risk_index\nWHERE borough = 'ALL NYC' AND time_of_day = '0 All day'",
+        "dimensions": [
+          {
+            "expr": "source.*"
+          }
+        ],
+        "measures": [
+          {
+            "name": "count",
+            "expr": "COUNT(*)",
+            "displayName": "Count",
+            "comment": "Represents the total number of rows in the dataset. Use this measure to count all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "risk_by_borough",
+      "displayName": "risk_by_borough",
+      "config": {
+        "version": "1.1",
+        "source": "-- dataset: risk_by_borough  (injury-crash risk vs dry weather per borough, all day; low-exposure cells excluded)\nSELECT borough, condition,\n       round(injury_risk_index, 2) AS injury_risk_vs_dry\nFROM nyc_weather_risk.gold.risk_index\nWHERE borough <> 'ALL NYC' AND time_of_day = '0 All day' AND NOT low_exposure",
+        "dimensions": [
+          {
+            "expr": "source.*"
+          }
+        ],
+        "measures": [
+          {
+            "name": "count",
+            "expr": "COUNT(*)",
+            "displayName": "Count",
+            "comment": "Represents the total number of rows in the dataset. Use this measure to count all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "road_users",
+      "displayName": "road_users",
+      "config": {
+        "version": "1.1",
+        "source": "-- dataset: road_users  (persons injured by road user type and weather condition, 2021+)\nSELECT condition, '1 Motorists' AS road_user, sum(number_of_motorist_injured) AS injured\nFROM nyc_weather_risk.gold.crashes_weather\nWHERE crash_date >= '2021-01-01'\nGROUP BY condition\nUNION ALL\nSELECT condition, '2 Pedestrians', sum(number_of_pedestrians_injured)\nFROM nyc_weather_risk.gold.crashes_weather\nWHERE crash_date >= '2021-01-01'\nGROUP BY condition\nUNION ALL\nSELECT condition, '3 Cyclists', sum(number_of_cyclist_injured)\nFROM nyc_weather_risk.gold.crashes_weather\nWHERE crash_date >= '2021-01-01'\nGROUP BY condition",
+        "dimensions": [
+          {
+            "expr": "source.*"
+          }
+        ],
+        "measures": [
+          {
+            "name": "count",
+            "expr": "COUNT(*)",
+            "displayName": "Count",
+            "comment": "Represents the total number of rows in the dataset. Use this measure to count all"
+          }
+        ]
+      }
+    },
+    {
+      "name": "72355968",
+      "displayName": "model_vs_baseline",
+      "queryLines": [
+        "-- dataset: model_vs_baseline  (model vs naive baseline on the test period)\n",
+        "SELECT model, metric, round(value, 4) AS value\n",
+        "FROM nyc_weather_risk.gold.model_metrics\n",
+        "WHERE split = 'test' AND metric IN ('roc_auc', 'pr_auc', 'accuracy', 'naive_accuracy');"
+      ]
+    },
+    {
+      "name": "5e0a448b",
+      "displayName": "roc_curve",
+      "queryLines": [
+        "-- dataset: roc_curve  (ROC curve of the model on the test period + the random-guess diagonal)\n",
+        "WITH b AS (\n",
+        "  SELECT floor(p_injury * 100) / 100 AS threshold, count_if(label = 1) AS pos, count_if(label = 0) AS neg\n",
+        "  FROM nyc_weather_risk.gold.injury_predictions\n",
+        "  GROUP BY 1\n",
+        "),\n",
+        "c AS (\n",
+        "  SELECT threshold,\n",
+        "         sum(pos) OVER (ORDER BY threshold DESC ROWS UNBOUNDED PRECEDING) AS tp,\n",
+        "         sum(neg) OVER (ORDER BY threshold DESC ROWS UNBOUNDED PRECEDING) AS fp,\n",
+        "         sum(pos) OVER () AS p, sum(neg) OVER () AS n\n",
+        "  FROM b\n",
+        ")\n",
+        "SELECT 'model' AS series, fp / n AS false_positive_rate, tp / p AS true_positive_rate FROM c\n",
+        "UNION ALL SELECT 'model', 0, 0\n",
+        "UNION ALL SELECT 'random guess', 0, 0\n",
+        "UNION ALL SELECT 'random guess', 1, 1;\n"
+      ]
+    },
+    {
+      "name": "268ae7ab",
+      "displayName": "pred_distribution",
+      "queryLines": [
+        "-- dataset: pred_distribution  (how predicted probabilities differ for crashes with and without injuries)\n",
+        "SELECT round(p_injury, 2) AS predicted_probability,\n",
+        "       CASE WHEN label = 1 THEN 'injury' ELSE 'no injury' END AS outcome,\n",
+        "       count(*) AS crashes\n",
+        "FROM nyc_weather_risk.gold.injury_predictions\n",
+        "GROUP BY ALL;"
+      ]
+    },
+    {
+      "name": "4410d138",
+      "displayName": "pred_by_hour",
+      "queryLines": [
+        "-- dataset: pred_by_hour  (predicted vs actual injury share by hour of day, test period)\n",
+        "SELECT cast(hour_of_day AS int) AS hour_of_day, avg(p_injury) AS predicted, avg(label) AS actual, count(*) AS crashes\n",
+        "FROM nyc_weather_risk.gold.injury_predictions\n",
+        "WHERE hour_of_day IS NOT NULL\n",
+        "GROUP BY ALL;"
+      ]
+    },
+    {
+      "name": "fb5bfdf6",
+      "displayName": "pred_by_condition",
+      "queryLines": [
+        "-- dataset: pred_by_condition  (predicted vs actual injury share by weather of the previous hour, test period)\n",
+        "SELECT condition, measure, value FROM (\n",
+        "  SELECT condition, avg(p_injury) AS predicted, avg(label) AS actual\n",
+        "  FROM nyc_weather_risk.gold.injury_predictions\n",
+        "  WHERE condition IS NOT NULL\n",
+        "  GROUP BY condition\n",
+        ") UNPIVOT (value FOR measure IN (predicted, actual));"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "a26aae1c",
+      "displayName": "Injury model",
+      "layout": [
+        {
+          "widget": {
+            "name": "74252869",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "## <span style=\"text-align:center;display:block\"><span style=\"font-size: 36px;line-height: 1.5;\">Baseline model: will a crash involve injuries?</span></span>\n",
+                    "\n",
+                    "<span style=\"text-align:center;display:block\"><span style=\"font-size:24px\">Gradient boosting on hour, place (borough, weather cell), day of week, month and weather of the hour before the crash.</span><br><span style=\"font-size:24px\">Time-based split: train 2021–2022, validation 2023, test 2024+. Compared with a naive baseline (always the majority class).</span></span>"
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "f4ea8bfd",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "42f07c1e",
+                  "fields": [
+                    {
+                      "name": "avg(roc_auc)",
+                      "expression": "AVG(`roc_auc`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "ROC AUC (test)"
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "avg(roc_auc)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 3,
+                      "type": "exact"
+                    },
+                    "type": "number-plain"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "dafad9f3",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "42f07c1e",
+                  "fields": [
+                    {
+                      "name": "avg(pr_auc)",
+                      "expression": "AVG(`pr_auc`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "PR AUC (test)"
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "avg(pr_auc)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 3,
+                      "type": "exact"
+                    },
+                    "type": "number-plain"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 3,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "94b02b99",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "42f07c1e",
+                  "fields": [
+                    {
+                      "name": "avg(brier)",
+                      "expression": "AVG(`brier`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Brier score (lower is better)"
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "avg(brier)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 4,
+                      "type": "exact"
+                    },
+                    "type": "number-plain"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 3,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "a137a527",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "42f07c1e",
+                  "fields": [
+                    {
+                      "name": "avg(accuracy)",
+                      "expression": "AVG(`accuracy`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Accuracy (test)",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "avg(accuracy)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 3,
+            "width": 3,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "a7d80713",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "cdfd15f0",
+                  "fields": [
+                    {
+                      "name": "decile",
+                      "expression": "`decile`"
+                    },
+                    {
+                      "name": "avg(avg_pred)",
+                      "expression": "AVG(`avg_pred`)"
+                    },
+                    {
+                      "name": "avg(injury_share)",
+                      "expression": "AVG(`injury_share`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Calibration: predicted vs actual injury share by risk decile",
+                  "fields": []
+                }
+              },
+              "version": 3,
+              "mark": {
+                "marker": {
+                  "shape": "circle"
+                }
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "decile",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Share of crashes with injuries"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "avg(avg_pred)",
+                      "displayName": "Predicted"
+                    },
+                    {
+                      "fieldName": "avg(injury_share)",
+                      "displayName": "Actual"
+                    }
+                  ],
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 0,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "6580309f",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "cdfd15f0",
+                  "fields": [
+                    {
+                      "name": "decile",
+                      "expression": "`decile`"
+                    },
+                    {
+                      "name": "avg(lift)",
+                      "expression": "AVG(`lift`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Lift: injury share in each decile vs average"
+              },
+              "annotations": [
+                {
+                  "encodings": {
+                    "label": {
+                      "value": "average"
+                    },
+                    "type": "constant",
+                    "y": {
+                      "dataValue": "1.0",
+                      "dataType": "DOUBLE"
+                    }
+                  },
+                  "type": "horizontal-line"
+                }
+              ],
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "decile",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(lift)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "a8e76089",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "7bab7714",
+                  "fields": [
+                    {
+                      "name": "avg(importance)",
+                      "expression": "AVG(`importance`)"
+                    },
+                    {
+                      "name": "feature",
+                      "expression": "`feature`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Feature importance (drop in AUC when shuffled)"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "avg(importance)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 4,
+                      "type": "exact"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "feature",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 17,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "08b843c7",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "**Interpretation**\n",
+                    "\n",
+                    "- ROC AUC 0.56 vs 0.50 for the naive baseline; Brier score and log loss are also better than the baseline.\n",
+                    "- Accuracy equals the naive accuracy: predicted probabilities stay below 0.5, so the model is useful for ranking risk, not as a yes/no classifier.\n",
+                    "- Hour of day and place are the strongest features; weather adds little.\n",
+                    "- Consistent with the analysis: weather changes how often crashes happen (Weather Risk Index), but barely predicts whether a single crash involves injuries.\n",
+                    "- The injury share keeps rising over time (reporting change), so the model slightly underestimates recent probabilities."
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 29,
+            "width": 12,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "3711d8d8",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "72355968",
+                  "fields": [
+                    {
+                      "name": "model",
+                      "expression": "`model`"
+                    },
+                    {
+                      "name": "avg(value)",
+                      "expression": "AVG(`value`)"
+                    },
+                    {
+                      "name": "metric",
+                      "expression": "`metric`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Model vs naive baseline (test 2024+)"
+              },
+              "version": 3,
+              "mark": {
+                "layout": "group"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "metric",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(value)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 3,
+                      "type": "exact"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "model",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "display": {
+                    "type": "all"
+                  },
+                  "show": true,
+                  "text": {
+                    "fieldName": "avg(value)",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 3,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "af3e5f7e",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "5e0a448b",
+                  "fields": [
+                    {
+                      "name": "series",
+                      "expression": "`series`"
+                    },
+                    {
+                      "name": "false_positive_rate",
+                      "expression": "`false_positive_rate`"
+                    },
+                    {
+                      "name": "true_positive_rate",
+                      "expression": "`true_positive_rate`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "ROC curve on test 2024+ (AUC 0.56)"
+              },
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "false_positive_rate",
+                  "axis": {
+                    "title": "False positive rate"
+                  },
+                  "scale": {
+                    "domain": {
+                      "max": 1,
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "true_positive_rate",
+                  "axis": {
+                    "title": "True positive rate"
+                  },
+                  "scale": {
+                    "domain": {
+                      "max": 1,
+                      "min": 0,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "series",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "f4084cd4",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "268ae7ab",
+                  "fields": [
+                    {
+                      "name": "outcome",
+                      "expression": "`outcome`"
+                    },
+                    {
+                      "name": "predicted_probability",
+                      "expression": "`predicted_probability`"
+                    },
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Predicted probability for crashes with and without injuries"
+              },
+              "version": 3,
+              "mark": {
+                "layout": "group"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "predicted_probability",
+                  "axis": {
+                    "title": "Predicted probability"
+                  },
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(crashes)",
+                  "axis": {
+                    "title": "Crashes"
+                  },
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "outcome",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "6ea093b6",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "4410d138",
+                  "fields": [
+                    {
+                      "name": "hour_of_day",
+                      "expression": "`hour_of_day`"
+                    },
+                    {
+                      "name": "avg(predicted)",
+                      "expression": "AVG(`predicted`)"
+                    },
+                    {
+                      "name": "avg(actual)",
+                      "expression": "AVG(`actual`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Predicted vs actual injury share by hour of day"
+              },
+              "version": 3,
+              "mark": {
+                "marker": {
+                  "shape": "circle"
+                }
+              },
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_of_day",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "natural-order"
+                    }
+                  }
+                },
+                "y": {
+                  "axis": {
+                    "title": "Share of crashes with injuries"
+                  },
+                  "fields": [
+                    {
+                      "fieldName": "avg(predicted)",
+                      "displayName": "Predicted"
+                    },
+                    {
+                      "fieldName": "avg(actual)",
+                      "displayName": "Actual"
+                    }
+                  ],
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 0,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 23,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "9c4b63a3",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fb5bfdf6",
+                  "fields": [
+                    {
+                      "name": "measure",
+                      "expression": "`measure`"
+                    },
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    },
+                    {
+                      "name": "avg(value)",
+                      "expression": "AVG(`value`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Predicted vs actual injury share by weather (previous hour)"
+              },
+              "version": 3,
+              "mark": {
+                "layout": "group"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "condition",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(value)",
+                  "axis": {
+                    "title": "Share of crashes with injuries"
+                  },
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "measure",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 23,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "2f268643",
+      "displayName": "Weather risk analysis",
+      "layout": [
+        {
+          "widget": {
+            "name": "f5c83b7b",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "## <span style=\"text-align:center;display:block;\"><span style=\"font-size: 36px;line-height: 1.5;\">Weather Risk Index</span></span>\n",
+                    "\n",
+                    "<span style=\"text-align:center;display:block;\"><span style=\"font-size: 24px;\">Each weather condition is compared with dry weather in the same borough, year, month, day of week and hour (Mantel–Haenszel). 1.00 = same risk as dry weather; 1.20 = 20% more crashes with injuries per hour.</span></span>"
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "0436a44a",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "risk_measures",
+                  "fields": [
+                    {
+                      "name": "measure",
+                      "expression": "`measure`"
+                    },
+                    {
+                      "name": "avg(value)",
+                      "expression": "AVG(`value`)"
+                    },
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Weather vs dry: crash frequency, injury crashes and severity"
+              },
+              "annotations": [
+                {
+                  "encodings": {
+                    "label": {
+                      "value": "dry weather"
+                    },
+                    "type": "constant",
+                    "y": {
+                      "dataValue": "1.0",
+                      "dataType": "DOUBLE"
+                    }
+                  },
+                  "type": "horizontal-line"
+                }
+              ],
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "condition",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(value)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "measure",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "label": {
+                  "display": {
+                    "type": "all"
+                  },
+                  "show": true,
+                  "text": {
+                    "fieldName": "avg(value)",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 7,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "0df883e2",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "e73b2813",
+                  "fields": [
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    },
+                    {
+                      "name": "injury_risk_vs_dry",
+                      "expression": "`injury_risk_vs_dry`"
+                    },
+                    {
+                      "name": "ci_low",
+                      "expression": "`ci_low`"
+                    },
+                    {
+                      "name": "ci_high",
+                      "expression": "`ci_high`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Injury-crash risk with 95% confidence interval"
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "condition"
+                  },
+                  {
+                    "fieldName": "injury_risk_vs_dry",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "ci_low",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "ci_high",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 7,
+            "y": 3,
+            "width": 5,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "881ad805",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "29d025ad",
+                  "fields": [
+                    {
+                      "name": "avg(injury_risk_vs_dry)",
+                      "expression": "AVG(`injury_risk_vs_dry`)"
+                    },
+                    {
+                      "name": "time_of_day",
+                      "expression": "`time_of_day`"
+                    },
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Risk by time of day and weather"
+              },
+              "version": 3,
+              "widgetType": "heatmap",
+              "encodings": {
+                "x": {
+                  "fieldName": "time_of_day",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "condition",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "color": {
+                  "fieldName": "avg(injury_risk_vs_dry)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "colorRamp": {
+                      "mode": "scheme",
+                      "scheme": "blueorange"
+                    },
+                    "domain": {
+                      "max": 1.4,
+                      "mid": 1,
+                      "min": 0.6,
+                      "type": "custom"
+                    },
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "display": {
+                    "type": "all"
+                  },
+                  "show": true,
+                  "text": {
+                    "fieldName": "avg(injury_risk_vs_dry)",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 9,
+            "width": 10,
+            "height": 9
+          }
+        },
+        {
+          "widget": {
+            "name": "borough",
+            "queries": [
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aa99d72d6df5f20aa0_borough",
+                "query": {
+                  "datasetName": "29d025ad",
+                  "fields": [
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "borough_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "selection": {
+                "defaultSelection": {
+                  "values": {
+                    "dataType": "STRING",
+                    "values": [
+                      {
+                        "value": "ALL NYC"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Borough",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "borough",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aa99d72d6df5f20aa0_borough"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 10,
+            "y": 9,
+            "width": 2,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "113392ca",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "risk_by_borough",
+                  "fields": [
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    },
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "avg(injury_risk_vs_dry)",
+                      "expression": "AVG(`injury_risk_vs_dry`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Injury-crash risk vs dry weather by borough"
+              },
+              "annotations": [
+                {
+                  "encodings": {
+                    "label": {
+                      "value": "dry weather"
+                    },
+                    "type": "constant",
+                    "y": {
+                      "dataValue": "1.0",
+                      "dataType": "DOUBLE"
+                    }
+                  },
+                  "type": "horizontal-line"
+                }
+              ],
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "borough",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(injury_risk_vs_dry)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 2,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "condition",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 18,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "6a7129e8",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "road_users",
+                  "fields": [
+                    {
+                      "name": "road_user",
+                      "expression": "`road_user`"
+                    },
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    },
+                    {
+                      "name": "sum(injured)",
+                      "expression": "SUM(`injured`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Who gets injured in each weather (2021+)"
+              },
+              "version": 3,
+              "mark": {
+                "layout": "percent-stack"
+              },
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "condition",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(injured)",
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "road_user",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 18,
+            "width": 6,
+            "height": 8
+          }
+        },
+        {
+          "widget": {
+            "name": "3fe3a564",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "439d08e0",
+                  "fields": [
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "time_of_day",
+                      "expression": "`time_of_day`"
+                    },
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    },
+                    {
+                      "name": "injury_risk_vs_dry",
+                      "expression": "`injury_risk_vs_dry`"
+                    },
+                    {
+                      "name": "ci_low",
+                      "expression": "`ci_low`"
+                    },
+                    {
+                      "name": "ci_high",
+                      "expression": "`ci_high`"
+                    },
+                    {
+                      "name": "crash_freq_vs_dry",
+                      "expression": "`crash_freq_vs_dry`"
+                    },
+                    {
+                      "name": "severity_vs_dry",
+                      "expression": "`severity_vs_dry`"
+                    },
+                    {
+                      "name": "crashes",
+                      "expression": "`crashes`"
+                    },
+                    {
+                      "name": "low_exposure",
+                      "expression": "`low_exposure`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Risk calculator: choose borough, time of day and weather",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "borough"
+                  },
+                  {
+                    "fieldName": "time_of_day"
+                  },
+                  {
+                    "fieldName": "condition"
+                  },
+                  {
+                    "fieldName": "injury_risk_vs_dry",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "ci_low",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "ci_high",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "crash_freq_vs_dry",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "severity_vs_dry",
+                    "format": {
+                      "abbreviation": "none",
+                      "decimalPlaces": {
+                        "places": 2,
+                        "type": "exact"
+                      },
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "crashes",
+                    "format": {
+                      "abbreviation": "none",
+                      "type": "number-plain"
+                    }
+                  },
+                  {
+                    "fieldName": "low_exposure"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 33,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "borough-1",
+            "queries": [
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aaa74a07d2b14b966a_borough",
+                "query": {
+                  "datasetName": "439d08e0",
+                  "fields": [
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "borough_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "selection": {
+                "defaultSelection": {
+                  "values": {
+                    "dataType": "STRING",
+                    "values": [
+                      {
+                        "value": "ALL NYC"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Borough",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "borough",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aaa74a07d2b14b966a_borough"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 32,
+            "width": 4,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "time-of-day",
+            "queries": [
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aaa74a07d2b14b966a_time_of_day",
+                "query": {
+                  "datasetName": "439d08e0",
+                  "fields": [
+                    {
+                      "name": "time_of_day",
+                      "expression": "`time_of_day`"
+                    },
+                    {
+                      "name": "time_of_day_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "selection": {
+                "defaultSelection": {
+                  "values": {
+                    "dataType": "STRING",
+                    "values": [
+                      {
+                        "value": "0 All day"
+                      }
+                    ]
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Time of day",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "time_of_day",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aaa74a07d2b14b966a_time_of_day"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 4,
+            "y": 32,
+            "width": 4,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "weather",
+            "queries": [
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aaa74a07d2b14b966a_condition",
+                "query": {
+                  "datasetName": "439d08e0",
+                  "fields": [
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    },
+                    {
+                      "name": "condition_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "selection": {
+                "defaultSelection": {
+                  "operator": {
+                    "operator": "AND",
+                    "args": []
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Weather",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-single-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "condition",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712aaa74a07d2b14b966a_condition"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 32,
+            "width": 4,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "63318d65",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "**Key findings**\n",
+                    "\n",
+                    "- Heavy rain: +22% injury crashes per hour vs dry weather (95% CI 16–28%).\n",
+                    "- Snow: +23% crashes, but they are lighter, so injury crashes rise only +14%.\n",
+                    "- Rain: +11% injury crashes; the most common wet condition, so the largest total impact.\n",
+                    "- Fog: almost no effect (+3–5%).\n",
+                    "- Time of day and borough matter more than weather."
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 39,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "f44df3f0",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "**Limitations**\n",
+                    "\n",
+                    "- Relative risk only: no claims or cost data, so no prices.\n",
+                    "- No traffic volume: fewer crashes at night may just mean fewer cars.\n",
+                    "- Weather is taken from a \\~7 km grid cell, not the exact crash site.\n",
+                    "- Crashes at exactly 00:00 are excluded (often a placeholder for unknown time)."
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 39,
+            "width": 6,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "7fcead9e",
+            "queries": [
+              {
+                "name": "combo_primary_1",
+                "query": {
+                  "datasetName": "9293d0b7",
+                  "fields": [
+                    {
+                      "name": "hour_of_day",
+                      "expression": "`hour_of_day`"
+                    },
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "combo_secondary_1",
+                "query": {
+                  "datasetName": "9293d0b7",
+                  "fields": [
+                    {
+                      "name": "hour_of_day",
+                      "expression": "`hour_of_day`"
+                    },
+                    {
+                      "name": "avg(injury_share)",
+                      "expression": "AVG(`injury_share`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Crashes and injury share by hour of day (2021+)"
+              },
+              "version": 2,
+              "widgetType": "combo",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_of_day",
+                  "scale": {
+                    "sort": {
+                      "by": "natural-order"
+                    },
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "primary": {
+                    "axis": {
+                      "title": "Crashes"
+                    },
+                    "format": {
+                      "abbreviation": "none",
+                      "type": "number-plain"
+                    },
+                    "layers": [
+                      {
+                        "encodings": {
+                          "value": {
+                            "fieldName": "sum(crashes)"
+                          }
+                        },
+                        "visual": "bar",
+                        "queryName": "combo_primary_1"
+                      }
+                    ],
+                    "scale": {
+                      "type": "quantitative"
+                    }
+                  },
+                  "secondary": {
+                    "axis": {
+                      "title": "Injury share"
+                    },
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 0,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    },
+                    "layers": [
+                      {
+                        "encodings": {
+                          "value": {
+                            "fieldName": "avg(injury_share)"
+                          }
+                        },
+                        "visual": "line",
+                        "queryName": "combo_secondary_1"
+                      }
+                    ],
+                    "scale": {
+                      "type": "quantitative"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 26,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "959bc4b1",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "faccad62",
+                  "fields": [
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "avg(injury_share)",
+                      "expression": "AVG(`injury_share`)"
+                    }
+                  ],
+                  "filters": [
+                    {
+                      "expression": "`month` >= DATE '2021-01-01'"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showDescription": false,
+                "showTitle": true,
+                "title": "Share of crashes with injuries by borough (2021+)"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "borough",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "y-reversed"
+                    }
+                  }
+                },
+                "y": {
+                  "fieldName": "avg(injury_share)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "label": {
+                  "display": {
+                    "type": "all"
+                  },
+                  "show": true
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 26,
+            "width": 6,
+            "height": 6
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    },
+    {
+      "name": "b11ebc5e",
+      "displayName": "Data overview",
+      "layout": [
+        {
+          "widget": {
+            "name": "50e69fa1",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "# <span style=\"text-align:center;display:block\">NYC Weather Risk Index</span>\n",
+                    "\n",
+                    "<span style=\"text-align:center;display:block\"><span style=\"font-size: 18px;\">How weather, time of day and borough change the risk of injury crashes in New York City.</span><br><span style=\"font-size: 18px;\">Data: NYPD Motor Vehicle Collisions (NYC Open Data) + Open-Meteo hourly weather, 2012 – today, updated daily.</span></span>"
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "0e1f7236",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "a57e4997",
+                  "fields": [
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Total crashes",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(crashes)",
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 3,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "injury_share_counter",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "a57e4997",
+                  "fields": [
+                    {
+                      "name": "avg(injury_share)",
+                      "expression": "AVG(`injury_share`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Share of crashes with injuries",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "avg(injury_share)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 3,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "c1c77dbe",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "a57e4997",
+                  "fields": [
+                    {
+                      "name": "sum(persons_injured)",
+                      "expression": "SUM(`persons_injured`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Persons injured",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(persons_injured)",
+                  "format": {
+                    "abbreviation": "none",
+                    "type": "number-plain"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 3,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "ee1a2f29",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "a57e4997",
+                  "fields": [
+                    {
+                      "name": "max(last_day)",
+                      "expression": "MAX(`last_day`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "Data up to",
+                  "fields": []
+                }
+              },
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "max(last_day)",
+                  "format": {
+                    "date": "year-month-day",
+                    "type": "date"
+                  },
+                  "style": {
+                    "fontSize": 40
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 3,
+            "width": 3,
+            "height": 4
+          }
+        },
+        {
+          "widget": {
+            "name": "1d9855c4",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "fae41c5a",
+                  "fields": [
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Crashes per month by borough"
+              },
+              "version": 3,
+              "widgetType": "line",
+              "encodings": {
+                "x": {
+                  "fieldName": "month",
+                  "scale": {
+                    "type": "temporal"
+                  }
+                },
+                "y": {
+                  "fieldName": "sum(crashes)",
+                  "axis": {
+                    "title": "Crashes"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "color": {
+                  "fieldName": "borough",
+                  "scale": {
+                    "type": "categorical"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 7,
+            "width": 12,
+            "height": 7
+          }
+        },
+        {
+          "widget": {
+            "name": "b99e54cf",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "a5c95e74",
+                  "fields": [
+                    {
+                      "name": "check",
+                      "expression": "`check`"
+                    },
+                    {
+                      "name": "passed",
+                      "expression": "`passed`"
+                    },
+                    {
+                      "name": "run_at",
+                      "expression": "`run_at`"
+                    }
+                  ],
+                  "disaggregated": true,
+                  "orders": [
+                    {
+                      "direction": "ASC",
+                      "expression": "`check`"
+                    }
+                  ]
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Data quality checks (latest run)"
+              },
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "check"
+                  },
+                  {
+                    "fieldName": "passed"
+                  },
+                  {
+                    "fieldName": "run_at"
+                  }
+                ],
+                "rowOrder": [
+                  {
+                    "by": "column",
+                    "field": {
+                      "index": 0
+                    }
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 8,
+            "y": 28,
+            "width": 4,
+            "height": 11
+          }
+        },
+        {
+          "widget": {
+            "name": "06f642a4",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "faccad62",
+                  "fields": [
+                    {
+                      "name": "avg(injury_share)",
+                      "expression": "AVG(`injury_share`)"
+                    },
+                    {
+                      "name": "lat",
+                      "expression": "`lat`"
+                    },
+                    {
+                      "name": "lon",
+                      "expression": "`lon`"
+                    },
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Where crashes happen"
+              },
+              "version": 2,
+              "widgetType": "symbol-map",
+              "encodings": {
+                "coordinates": {
+                  "coordinateType": "longitude-latitude",
+                  "latitude": {
+                    "fieldName": "lat"
+                  },
+                  "longitude": {
+                    "fieldName": "lon"
+                  }
+                },
+                "color": {
+                  "fieldName": "avg(injury_share)",
+                  "format": {
+                    "decimalPlaces": {
+                      "places": 1,
+                      "type": "max"
+                    },
+                    "type": "number-percent"
+                  },
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "size": {
+                  "fieldName": "sum(crashes)",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "extra": [
+                  {
+                    "fieldName": "borough",
+                    "displayName": "Borough"
+                  }
+                ]
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 28,
+            "width": 8,
+            "height": 11
+          }
+        },
+        {
+          "widget": {
+            "name": "62396936",
+            "queries": [
+              {
+                "name": "combo_primary_1",
+                "query": {
+                  "datasetName": "by_year",
+                  "fields": [
+                    {
+                      "name": "year",
+                      "expression": "`year`"
+                    },
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "combo_secondary_1",
+                "query": {
+                  "datasetName": "by_year",
+                  "fields": [
+                    {
+                      "name": "year",
+                      "expression": "`year`"
+                    },
+                    {
+                      "name": "avg(injury_share)",
+                      "expression": "AVG(`injury_share`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Crashes and injury share per year"
+              },
+              "version": 2,
+              "widgetType": "combo",
+              "encodings": {
+                "x": {
+                  "fieldName": "year",
+                  "scale": {
+                    "sort": {
+                      "by": "natural-order"
+                    },
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "primary": {
+                    "axis": {
+                      "title": "Crashes"
+                    },
+                    "format": {
+                      "abbreviation": "none",
+                      "type": "number-plain"
+                    },
+                    "layers": [
+                      {
+                        "encodings": {
+                          "value": {
+                            "fieldName": "sum(crashes)"
+                          }
+                        },
+                        "visual": "bar",
+                        "queryName": "combo_primary_1"
+                      }
+                    ],
+                    "scale": {
+                      "type": "quantitative"
+                    }
+                  },
+                  "secondary": {
+                    "axis": {
+                      "title": "Injury share"
+                    },
+                    "format": {
+                      "decimalPlaces": {
+                        "places": 0,
+                        "type": "max"
+                      },
+                      "type": "number-percent"
+                    },
+                    "layers": [
+                      {
+                        "encodings": {
+                          "value": {
+                            "fieldName": "avg(injury_share)"
+                          }
+                        },
+                        "visual": "line",
+                        "queryName": "combo_secondary_1"
+                      }
+                    ],
+                    "scale": {
+                      "type": "quantitative"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 14,
+            "width": 12,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "8fff82e3",
+            "spec": {
+              "widgetType": "text",
+              "version": 1,
+              "encodings": {
+                "text": {
+                  "lines": [
+                    "<span style=\"font-size: 18px;\">After 2020 minor crashes stopped being reported: crashes dropped while the injury share rose from \\~20% to \\~44%. Years are not compared directly. Crashes without a borough (up to 38% before 2025) are not shown by borough.</span>"
+                  ],
+                  "fields": []
+                }
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 20,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "e237254d",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "week_hour",
+                  "fields": [
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    },
+                    {
+                      "name": "hour_of_day",
+                      "expression": "`hour_of_day`"
+                    },
+                    {
+                      "name": "day",
+                      "expression": "`day`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "When crashes happen: day of week × hour (2021+)"
+              },
+              "version": 3,
+              "widgetType": "heatmap",
+              "encodings": {
+                "x": {
+                  "fieldName": "hour_of_day",
+                  "scale": {
+                    "sort": {
+                      "by": "natural-order"
+                    },
+                    "type": "categorical"
+                  }
+                },
+                "y": {
+                  "fieldName": "day",
+                  "scale": {
+                    "sort": {
+                      "by": "natural-order"
+                    },
+                    "type": "categorical"
+                  }
+                },
+                "color": {
+                  "fieldName": "sum(crashes)",
+                  "format": {
+                    "abbreviation": "none",
+                    "decimalPlaces": {
+                      "places": 0,
+                      "type": "max"
+                    },
+                    "type": "number-plain"
+                  },
+                  "scale": {
+                    "colorRamp": {
+                      "mode": "scheme",
+                      "scheme": "blues"
+                    },
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 22,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "2c9c4c25",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "439d08e0",
+                  "fields": [
+                    {
+                      "name": "avg(injury_share)",
+                      "expression": "AVG(`injury_share`)"
+                    },
+                    {
+                      "name": "sum(crashes)",
+                      "expression": "SUM(`crashes`)"
+                    },
+                    {
+                      "name": "condition",
+                      "expression": "`condition`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "frame": {
+                "showTitle": true,
+                "title": "Top contributing factors (2021+)"
+              },
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(crashes)",
+                  "displayName": "Total crashes",
+                  "scale": {
+                    "type": "quantitative"
+                  }
+                },
+                "y": {
+                  "fieldName": "condition",
+                  "displayName": "Factor",
+                  "scale": {
+                    "type": "categorical",
+                    "sort": {
+                      "by": "x-reversed"
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "avg(injury_share)",
+                  "displayName": "Avg injury share",
+                  "scale": {
+                    "colorRamp": {
+                      "mode": "scheme",
+                      "scheme": "reds"
+                    },
+                    "type": "quantitative"
+                  }
+                }
+              },
+              "data": {
+                "queryName": "main_query"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 22,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "borough",
+            "queries": [
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a8a60a8b3eb3a36a7e_borough",
+                "query": {
+                  "datasetName": "fae41c5a",
+                  "fields": [
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "borough_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a9bc611d54a591644c_borough",
+                "query": {
+                  "datasetName": "faccad62",
+                  "fields": [
+                    {
+                      "name": "borough",
+                      "expression": "`borough`"
+                    },
+                    {
+                      "name": "borough_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "<span style=\"font-size: 24px;\">Borough</span>",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-multi-select",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "borough",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a8a60a8b3eb3a36a7e_borough"
+                  },
+                  {
+                    "fieldName": "borough",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a9bc611d54a591644c_borough"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 6,
+            "height": 1
+          }
+        },
+        {
+          "widget": {
+            "name": "period",
+            "queries": [
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a8a60a8b3eb3a36a7e_month",
+                "query": {
+                  "datasetName": "fae41c5a",
+                  "fields": [
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "month_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              },
+              {
+                "name": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a9bc611d54a591644c_month",
+                "query": {
+                  "datasetName": "faccad62",
+                  "fields": [
+                    {
+                      "name": "month",
+                      "expression": "`month`"
+                    },
+                    {
+                      "name": "month_associativity",
+                      "expression": "COUNT_IF(`associative_filter_predicate_group`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "frame": {
+                "showTitle": true,
+                "title": {
+                  "value": "<span style=\"font-size: 24px;\">Period</span>",
+                  "fields": []
+                }
+              },
+              "widgetType": "filter-date-range-picker",
+              "encodings": {
+                "fields": [
+                  {
+                    "fieldName": "month",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a8a60a8b3eb3a36a7e_month"
+                  },
+                  {
+                    "fieldName": "month",
+                    "queryName": "dashboards/01f1f319a47a16ce8a1e4d204d5b780b/datasets/01f1f31f07e712a9bc611d54a591644c_month"
+                  }
+                ]
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 6,
+            "height": 1
+          }
+        }
+      ],
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1"
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "widgetHeaderAlignment": "ALIGNMENT_UNSPECIFIED"
+    },
+    "applyModeEnabled": false
+  }
+}
