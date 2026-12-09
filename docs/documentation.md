@@ -43,6 +43,10 @@ The pipeline runs on **Databricks Free Edition** (serverless compute) and stores
 | **Gold** | Crashes joined with weather, and analytical tables for analysis, model and dashboard |
 | **Logs** | One row per pipeline run and per data quality check |
 
+![Architecture diagram](architecture.drawio.png)
+
+*Figure 1. Data flow from the two APIs through landing, bronze, silver and gold to the analytics layer. A daily Databricks job runs every step at 6 AM New York time.*
+
 ### 2.2 Storage layout
 
 Everything lives in one Unity Catalog catalog, created by `notebooks/databricks_setup.py`:
