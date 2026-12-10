@@ -43,10 +43,6 @@ The pipeline runs on **Databricks Free Edition** (serverless compute) and stores
 | **Gold** | Crashes joined with weather, and analytical tables for analysis, model and dashboard |
 | **Logs** | One row per pipeline run and per data quality check |
 
-![Architecture diagram](architecture.drawio.png)
-
-*Figure 1. Data flow from the two APIs through landing, bronze, silver and gold to the analytics layer. A daily Databricks job runs every step at 6 AM New York time.*
-
 ### 2.2 Storage layout
 
 Everything lives in one Unity Catalog catalog, created by `notebooks/databricks_setup.py`:
@@ -312,157 +308,284 @@ The pipeline runs on Databricks serverless environment version 6, which already 
 
 ## 3. Analysis report
 
-## 3. Analysis report
- 
-The analysis is in `notebooks/EDA_Short_Weather_Risk_Index_EN.ipynb` (a rendered copy with outputs is in `notebooks/EDA_Short_Weather_Risk_Index_EN.html`). It answers the main question and supporting questions 1 and 2, and prepares the ground for question 3, which the model notebook (`07_injury_model`) answers. Figures are in `docs/figures/`.
- 
-### 3.1 Inputs and analysis set
- 
-| Input | Used for |
-|---|---|
-| `gold.crashes_weather` | Crashes with weather: 2,310,417 rows, 1 July 2012 to 2 December 2026, 65 columns |
-| `gold.weather_hourly` | **Exposure**: how many cell-hours each weather condition lasted (2,275,794 cell-hours) |
-| `silver.weather_cells` | Each borough's home cell (borough comparison) |
-| `silver.crashes_quarantine` | Checked for rejected rows (0 at the time of the analysis) |
- 
-**Analysis set.** 2,106,377 crashes (91.2%) are used. Three kinds of rows are left out: crashes flagged in `dst_note` (ambiguous or non-existent local hour), crashes with no weather condition, and crashes with `weather_source = 'citywide'` (no coordinates and no borough, so their weather is not tied to a place). About 204 thousand rows are dropped, almost all of them `citywide`. Crashes located by `borough` home cell are kept.
- 
-**Minimum group size.** With $N$ crashes the relative error of a rate is about $1/\sqrt{N}$, so a group needs at least 100 crashes (about 10% error). At the average rate of 926 crashes per 1000 cell-hours this means 109 hours of exposure. Smaller groups are not shown.
- 
-### 3.2 Method
- 
-| Step | What it does |
-|---|---|
-| **Rate and relative risk** | Crashes per 1000 cell-hours of each condition, divided by the rate in dry weather (`RR`). Interval from the Poisson approximation of the log ratio. Counts alone are not compared, because most hours are dry |
-| **Severity** | Share of crashes with injuries (`has_injury`) with Wilson interval; severity ratio against dry weather; chi-square test and Cramér's V for the strength of association |
-| **Adjustment for time** | Mantel-Haenszel `RR` within strata of year, month, hour and weekend/weekday, for all crashes and for injury crashes only; Mantel-Haenszel odds ratio (`StratifiedTable`) within strata of year, hour and borough for severity |
-| **Uncertainty** | Block bootstrap: each calendar month is one block, 1000 resamples with replacement, 2.5th and 97.5th percentiles. The formula-based intervals treat every hour as independent and came out 1.5 to 6 times too narrow, so the bootstrap intervals are the ones reported |
-| **Boroughs** | Weather belongs to grid cells, so only crashes in the borough's home cell are compared with the hours of the same cell |
-| **Robustness** | The main estimates are repeated for 2012-2019, for 2021-2026 and without crashes whose minute is `:00` |
-| **Feature screening** | Cramér's V (categorical), Mann-Whitney AUC (numeric), Spearman correlation between weather variables |
- 
-### 3.3 Data quality findings
- 
-| Finding | Evidence | How it is handled |
-|---|---|---|
-| **Recording changed after 2020** | Crashes with injuries stay at 37-46 thousand a year, while crashes without injuries fall from 166 thousand (2019) to 72 thousand (2021) and 48 thousand (2025). The injury share rises from 20% to 45% | All main estimates are computed within a year; results are repeated for two periods; `year` is not recommended as a feature |
-| **Rounded crash times** | Minute `:00` holds 19% of records instead of 1.7%, and 32.5% of the records at hour 0, so many "midnight" crashes have unknown time | Only the hour is used; no conclusions about single night hours; estimates repeated without `:00` records |
-| **Coverage changes in steps** | No coordinates: 15-16% before 2016, 3% in 2025-2026. No borough: 23-38% in 2012-2024, 8% in 2025, 3% in 2026 | Borough comparisons are made with care; `citywide` rows are excluded |
-| **Weather looks plausible** | Temperature -22 to +41 °C, gusts up to 136 km/h, precipitation up to 35 mm/h; the share of fog hours peaks at dawn (7.3% at 5 a.m.) and is 0.1-0.2% around noon | No change needed |
- 
-![Crashes by year with and without injury, and the injury share](figures/01_recording_change_after_2020.png)
- 
-*Figure 2. Injury crashes stay level while crashes without injuries disappear after 2020, so the injury share rises without a real change in risk.*
- 
-### 3.4 Results
- 
-**Condition mix.** Dry weather is 85.7% of hours and 85.6% of crashes; rain 9.9% of hours and 10.8% of crashes; fog 2.7% and 1.6%; snow 1.2% and 1.5%; heavy rain 0.5% and 0.5%.
- 
-**Raw against adjusted.** Raw rates are misleading because weather is mixed with time of day and season. Fog is the clearest case: it looks protective (`RR` 0.62) only because it occurs mostly at night, when there are few cars. Inside the same hour, weekday, month and year its `RR` is 1.01.
- 
-![Crude and adjusted relative risk](figures/02_crude_vs_adjusted_RR.png)
- 
-*Figure 3. Raw (light) and time-adjusted (dark) relative risk against dry weather, for all crashes and for crashes with injuries.*
- 
-**Main result (time-adjusted, block-bootstrap 95% intervals).**
- 
-| Condition | Crashes per hour, `RR` | Injury crashes per hour, `RR` | Chance of injury in a crash, `OR` |
-|---|---|---|---|
-| Rain | 1.05 (1.04-1.07) | 1.10 (1.08-1.13) | 1.08 (1.07-1.10) |
-| Heavy rain | 1.14 (1.09-1.19) | 1.20 (1.12-1.28) | 1.14 (1.08-1.19) |
-| Snow | 1.20 (1.11-1.29) | 1.11 (1.03-1.20) | 0.80 (0.77-0.82) |
-| Fog | 1.01 (0.99-1.04) | 1.03 (1.00-1.06) | 1.03 (1.00-1.06) |
- 
-The `OR` column uses the formula-based interval, which is somewhat too narrow.
- 
-![Adjusted relative risk with bootstrap intervals](figures/03_adjusted_RR_bootstrap_intervals.png)
- 
-*Figure 4. Time-adjusted relative risk with block-bootstrap intervals. Heavy rain raises injury crashes the most; fog has no effect.*
- 
-**What the numbers say.**
- 
-- Rain and especially heavy rain raise injury crashes more than all crashes. Snow raises the number of crashes but they are milder: the injury share is 19.4% in snow against 25.4% in dry weather.
-- Injury share by condition: dry 25.4%, rain 26.2%, fog 28.3%, heavy rain 30.3%, snow 19.4%. The association between condition and injury is statistically certain but very weak (Cramér's V = 0.021).
-- **Dose-response, adjusted.** Precipitation: +4% at 0.2-1 mm/h, +13% at 1-4 mm/h, +12% above 4 mm/h (the risk rises, then levels off). Snow: 1.13 when light, 1.32 when moderate, 1.26 when heavy.
-- **Temperature.** Heat is the clearest temperature effect: +13% at 25 °C, +25% at 30 °C, +37% at 35 °C (the last on 158 strata). Cool and cold weather differ little from 20 °C. A change of 3 °C or more in three hours adds 5% (cooling) or 8% (warming).
-- **No effect after adjustment:** wind (raw +11% becomes 0.99), frost and humidity (raw effects shrink to +3% and +7%, the latter looking like a fog marker).
-- **Wet roads.** Raw rate is 6.5% higher on roads that are wet after rain, in hours labelled dry. This is the raw value, not adjusted for time.
- 
-![Strength of association with injury](figures/04_strength_of_association_with_injury.png)
- 
-*Figure 5. Cramér's V of each factor against "crash has injuries". Time and place matter much more than weather.*
- 
-**Time and place matter more than weather.** Ranked by Cramér's V: year 0.22 (a recording artefact), hour of day 0.07, borough 0.06, temperature bin 0.04, weather condition 0.02, precipitation 0.01, day of week 0.008.
- 
-**By hour of day.** The crash rate is lowest at 3 a.m. (about 300 per 1000 cell-hours), rises sharply at 7-8 a.m. and peaks at 4-5 p.m. (1500-2000). The injury share is highest at night (28-31%) and lowest in the morning and during the day (20-23%).
- 
-**By borough.** Manhattan has the lowest injury share (20.3%), Brooklyn (27.5%) and the Bronx (27.0%) the highest. The order of conditions by severity is the same in all boroughs and periods: snow mildest, heavy rain most severe. Rain raises the crash rate by a similar amount everywhere (+5% in the Bronx to +12% in Manhattan); the effect of snow varies most (+4% in Manhattan to +34% in Queens; Staten Island +81% but on small groups); fog is about 0.56-0.62 raw in every borough, which points to a common cause (time of day), not to boroughs.
- 
-**By season.** Rain: +14% in winter, +12% in autumn, +10% in summer, +4% in spring. Snow: +21% in winter, +33% in spring, about doubled in autumn, when snowfall is rare. The direction of effects is stable across years, the size is not.
- 
-![Injury share by hour of day, borough and year](figures/05_injury_share_by_hour_borough_year.png)
- 
-*Figure 6. Injury share by hour of day, borough and year.*
- 
-![Effect of weather by borough](figures/06_effect_by_borough.png)
- 
-*Figure 7. Relative risk against dry weather inside each borough's home cell.*
- 
-### 3.5 Robustness
- 
-The conclusions were checked against the two distortions from 3.3. Relative risk for all crashes (time-adjusted):
- 
-| Condition | Main | 2012-2019 | 2021-2026 | Without minute `:00` |
-|---|---|---|---|---|
-| Rain | 1.053 | 1.057 | 1.042 | 1.058 |
-| Fog | 1.011 | 1.005 | 1.013 | 1.014 |
-| Snow | 1.201 | 1.211 | 1.091 | 1.184 |
-| Heavy rain | 1.136 | 1.152 | 1.116 | 1.145 |
- 
-- Removing minute `:00` changes almost nothing, so rounded times do not distort the result.
-- The direction of every effect holds in both periods. Effects are weaker after 2020, which is expected: small crashes left the registry, so the share of severe crashes in the data rose.
-- **Snow is the one unstable result.** Snow always raises the crash rate, but its effect on severity depends on the period: injury crashes `RR` 1.17 before 2020 and 0.96 after; chance of injury `OR` 0.85 and 0.68.
-- Fog stays within 3% of 1 in both periods.
- 
-![Robustness checks](figures/07_robustness_checks.png)
- 
-*Figure 8. Main estimate, two recording periods, and the estimate without minute `:00`.*
- 
-### 3.6 What this means for the model and the dashboard
- 
-- **Main signal** comes from time and place; weather adds a small correction. The most useful weather features are heavy rain, snow, heat, sharp temperature change and precipitation over the last hours.
-- **Year** should not be used as a feature: it mostly reflects the change in recording.
-- **Duplicates:** `precipitation` and `precip_3h` (Spearman 0.85), `wind_speed_10m` and `wind_gusts_10m` (0.90). One of each pair is enough.
-- **Leakage:** columns `*_prev_hour` describe the weather before the crash; use them for prediction before the event.
-- **Evaluation:** split by time, not at random, and compare with the naive accuracy of the same period. The injury share is 19.5% before 2020 (naive accuracy 80.5%) and 40.8% after (59.2%); over the whole analysis set it is 25.5% (74.5%), which would be misleading.
-- **Used by the other parts.** The model notebook (`07_injury_model`) follows these points: no `year`, `*_prev_hour` weather, one column from each duplicate pair, and a split by time. The risk index (`06_risk_index`) applies the same stratified comparison with dry weather.
- 
-![Adjusted dose-response](figures/08_adjusted_dose_response.png)
- 
-*Figure 9. Raw (grey) and time-adjusted (colour) relative risk by bins of precipitation, snowfall, gusts, temperature, temperature change and humidity.*
- 
-### 3.7 Limitations
- 
-- Only police-reported crashes are used: no traffic volume, speed or claims. "Fewer crashes per hour" can mean "fewer cars", so the results do not show a safest time to drive and are not prices. Everything found is an association, not a cause.
-- The change in recording after 2020 distorts severity comparisons between years, and crash times are partly rounded. The main results survive both checks, except severity in snow.
-- Weather is a reanalysis on a grid of about 7 km, not a station, and an hourly value does not say when in the hour it rained.
-- Fog is defined by humidity of 97% or more (or the WMO fog code), so "fog adds nothing" applies to this definition, and fog results deserve the least trust.
-- The borough comparison uses only home-cell crashes (about 40% of the data), and the share of records without a borough changed strongly over the years.
-- On millions of rows nearly every p-value is tiny, so effect sizes and bootstrap intervals matter, not p-values. Small groups (heavy rain and snow in some boroughs) have wide intervals.
- 
-### 3.8 How to reproduce
- 
-1. Run the pipeline through `05_weather_initial` (or let the daily job run), so that `gold.crashes_weather`, `gold.weather_hourly` and `silver.weather_cells` exist.
-2. Open `notebooks/EDA_Short_Weather_Risk_Index_EN.ipynb` in Databricks and run it from top to bottom. The first cell installs `statsmodels`. The last sections use variables from the earlier ones, so the cells must run in order.
-3. The numbers in this section come from the run on data up to 2 December 2026. The daily job adds data, so a later run gives slightly different values.
- 
----
- 
-
-
 ---
 
 ## 4. Data product guide
+
+### 4.1 What the product is
+
+The data product turns the analysis into three things an insurer can use every day:
+
+| Component | Question it answers | Notebook | Main output |
+|---|---|---|---|
+| **Weather Risk Index** | How much more often do crashes happen in a given weather, compared with dry weather at the same place and time? | `notebooks/06_risk_index` | `gold.risk_index` |
+| **Injury model** | What is the chance that a crash involves injuries, from time, place and the weather of the hour before? | `notebooks/07_injury_model` | `gold.injury_predictions`, registered model `workspace.default.injury_model` |
+| **AI/BI dashboard** | One place to see the data, the risk index and the model | `dashboard/NYC Weather Risk Index.lvdash.json` | Published Databricks dashboard |
+
+The index measures **frequency** (how many crashes), the model measures **severity** (will a crash have injuries). Together they cover both parts of expected claims cost.
+
+**Built on top of gold.** Both notebooks only read existing gold tables (`gold.crashes_weather`, `gold.weather_hourly`) and write their own tables. They do not change `src/`, notebooks 01–05 or the daily job, so the core pipeline cannot be broken by them.
+
+**New objects:**
+
+```
+nyc_weather_risk.gold
+├── borough_hourly            (06: exposure per borough and hour)
+├── risk_index                (06: the Weather Risk Index)
+├── injury_predictions        (07: test-period predictions)
+├── model_metrics             (07: metrics of every candidate and the naive baseline)
+├── model_lift                (07: lift by prediction decile)
+└── model_feature_importance  (07: permutation importance)
+
+workspace.default.injury_model   (MLflow registered model, alias "champion")
+```
+
+| File | What it does |
+|---|---|
+| `notebooks/06_risk_index` | Builds the exposure table and the Weather Risk Index |
+| `notebooks/07_injury_model` | Trains, evaluates, registers the injury model and writes the model tables |
+| `dashboard/NYC Weather Risk Index.lvdash.json` | The dashboard (importable into any Databricks workspace) |
+| `dashboard/dashboard_datasets.sql` | SQL of every dashboard dataset |
+| `dashboard/dashboard_spec.md` | Widget list and the Genie prompts used to build the widgets |
+
+---
+
+### 4.2 Weather Risk Index (`06_risk_index`)
+
+#### What the index means
+
+The index is a **rate ratio**: crashes per hour in a given weather, divided by crashes per hour in **dry** weather **in the same borough, year, month, day of week and hour**.
+
+| Value | Meaning |
+|---|---|
+| 1.00 | Same risk as dry weather (dry is the reference, so it is always 1) |
+| above 1 | Higher risk: 1.22 means 22% more crashes per hour than in dry weather |
+| below 1 | Lower risk: 0.86 means 14% fewer |
+
+The index can in theory be anything from 0 upward. On NYC data it lies between about 0.8 and 1.4.
+
+Comparing inside the same strata removes the effect of season and traffic. Without it, fog looks protective (raw `RR` 0.62) only because it happens mostly at night (section 3.4).
+
+#### Exposure table: `gold.borough_hourly`
+
+One row per borough and weather hour. Weather comes from the borough's **home cell** (`silver.weather_cells`), because the index needs weather for every hour, including hours with no crashes.
+
+| Column | Meaning |
+|---|---|
+| `borough`, `weather_hour_utc`, `hour_start_local` | Borough and hour |
+| `condition` | Weather condition of that hour in the home cell |
+| `year`, `month`, `dow`, `hour_local` | Strata used for the comparison |
+| `time_of_day` | `1 Night 00-06`, `2 Morning rush 06-10`, `3 Midday 10-16`, `4 Evening rush 16-20`, `5 Evening 20-24` |
+| `crashes`, `injury_crashes` | Crashes and crashes with injuries in that borough and hour |
+
+Crashes recorded at exactly 00:00 are left out, because that time is often a placeholder for "unknown" (section 3.3).
+
+#### Index table: `gold.risk_index`
+
+One row per borough (or `ALL NYC`), time of day (or `0 All day`) and weather condition.
+
+| Column | Meaning |
+|---|---|
+| `borough`, `time_of_day`, `condition` | The combination |
+| `hours`, `crashes`, `injury_crashes` | Exposure and counts |
+| `frequency_index` (+ `_low`, `_high`) | Rate ratio for **all crashes**, with 95% interval |
+| `injury_risk_index` (+ `_low`, `_high`) | Rate ratio for **crashes with injuries**, with 95% interval |
+| `severity_index` | `injury_risk_index / frequency_index`: are crashes in this weather heavier (>1) or lighter (<1)? |
+| `low_exposure` | True if fewer than 100 hours or fewer than 30 crashes: the value is unstable, do not draw conclusions from it |
+
+**Method.** Mantel–Haenszel rate ratio over strata (borough × year × month × day of week × hour), each bad-weather hour compared with dry hours of the same stratum. The 95% interval uses the Greenland–Robins variance. This is the same idea as the adjusted analysis in section 3.2, with borough added to the strata so the index can be shown per borough.
+
+#### Results (all NYC, all day)
+
+| Condition | Injury crashes per hour vs dry | 95% interval |
+|---|---|---|
+| Heavy rain | +22% | 16–28% |
+| Snow | +14% | 11–18% |
+| Rain | +11% | 10–12% |
+| Fog | +5% | 2–8% |
+
+For **all** crashes, snow gives the largest increase (about +23%), but injury crashes rise less, so snow crashes are lighter (`severity_index` below 1). This matches the EDA (section 3.4).
+
+The effect depends on time of day: heavy rain at night gives 1.36 and in the morning rush 1.31, rain in the evening gives 1.30, while fog at midday is 0.86.
+
+#### How an insurer can use it
+
+1. **Pricing per trip or per hour.** Use the index as a weather factor on the base crash frequency, for example a trip in heavy rain at night × 1.36. This fits telematics and pay-per-mile products.
+2. **Day-ahead workload.** Multiply the usual number of claims by the index for tomorrow's forecast to plan call-centre, adjuster and towing capacity.
+3. **Reserves.** A snowy or rainy season explains higher claims and helps set reserves.
+4. **Prevention.** Warn customers before high-risk hours ("heavy rain tonight, +36% crash risk").
+5. **Borough view.** Compare where weather matters most for underwriting.
+
+#### Limitations
+
+- **Relative, not absolute.** There is no traffic volume or mileage. If fewer people drive in snow, the real risk per trip is even higher than the index shows.
+- **Frequency, not cost.** There are no claim amounts.
+- **Intervals may be too narrow.** The Greenland–Robins interval treats hours as independent; the EDA found formula intervals 1.5–6 times narrower than block-bootstrap ones (section 3.2). Treat small differences with care.
+- Home-cell weather is an approximation of weather in the whole borough (section 2.10).
+
+---
+
+### 4.3 Injury model (`07_injury_model`)
+
+#### Task
+
+Predict the probability that a crash involves at least one injured or killed person (`has_injury`), using only what is known **before** the crash: time, place and the weather of the previous hour.
+
+#### Data
+
+Input: `gold.crashes_weather`. Filters:
+
+- crashes from **2021-01-01** (the injury share changed after the 2020 recording change, section 3.3);
+- older than 7 days (recent records are still being completed);
+- `dst_note IS NULL`;
+- crash time not `00:00`;
+- weather of the previous hour present.
+
+If `gold.crashes_weather` is missing or empty, the notebook stops in the first cell and writes nothing.
+
+#### Features (16)
+
+| Group | Feature | Meaning |
+|---|---|---|
+| Time | `hour_of_day` | Hour of day |
+| Time | `day_of_week` | Day of week |
+| Time | `month` | Month |
+| Weather | `temperature_2m_prev_hour` | Temperature, °C |
+| Weather | `precip_3h_prev_hour` | Precipitation over 3 hours, mm |
+| Weather | `snowfall_prev_hour` | Snowfall, cm |
+| Weather | `temp_change_3h_prev_hour` | Temperature change over 3 hours, °C (from `gold.weather_hourly`, shifted by one hour) |
+| Weather | `condition_prev_hour` | dry, rain, heavy rain, snow, fog |
+| Weather | `is_hot` | Temperature ≥ 25 °C |
+| Weather | `is_temp_jump` | Temperature changed by 3 °C or more in 3 hours |
+| Place | `borough` | Borough |
+| Place | `cell_id` | Weather grid cell |
+| Place | `road_type` | From the street name: highway, avenue, boulevard, bridge/tunnel, street, unknown |
+| Place | `at_intersection` | Cross street is filled |
+| Place | `off_street` | Crash off the street (parking lot, yard) |
+| Place | `area_injury_rate` | Smoothed injury share in a ~500 m square, computed out-of-fold on training data only |
+
+Not used, following section 3.6: `year` (recording artefact), all post-crash fields (injury counts, causes, vehicles), weather of the crash hour (leakage), and one column of each duplicate pair.
+
+#### Split and candidates
+
+| Part | Period | Use |
+|---|---|---|
+| Train | 2021–2022 | Fit candidates |
+| Validation | 2023 | Pick the best candidate by ROC AUC |
+| Test | 2024 → one week ago | Final evaluation, month by month |
+
+Candidates (scikit-learn pipelines): `DummyClassifier`, `LogisticRegression` (one-hot categories), `HistGradientBoostingClassifier` (native categorical support). Each is an MLflow run in `/Users/<user>/nyc_injury_model`. The winner is refitted on train + validation (2021–2023).
+
+#### Level recalibration
+
+The injury share keeps rising (36.5% in train, 44.2% in test). The model ranks crashes well but would under-predict the level. So a single log-odds shift is added (`ShiftedModel`) so that the average prediction equals the injury share of the **last 3 months**. On the test set each month gets the shift computed from the 3 months before it (walk-forward), so nothing from the future is used. The shift changes only the level, not the ranking (AUC).
+
+The **naive baseline** gets the same help: for each month it predicts the injury share of the previous 3 months for every crash. So the gap between the model and the baseline comes from the features, not from the recalibration.
+
+#### Results (test 2024+)
+
+| Metric | Model | Naive | Better |
+|---|---|---|---|
+| ROC AUC | 0.638 | 0.515 | higher |
+| PR AUC | 0.558 | 0.456 | higher |
+| Brier score | 0.232 | 0.247 | lower |
+| Log loss | 0.656 | 0.686 | lower |
+| Accuracy (threshold 0.5) | 60.3% | 55.8% | higher |
+
+AUC 0.64 is moderate. The data has no speed, vehicle type, seat belts or driver age, which drive severity most. The model is meant as a relative signal, not a prediction for a single policy.
+
+**What the model relies on** (permutation importance on the test set): `off_street` is first, then area injury share (0.025), road type (0.023), hour of day (0.017), weather cell (0.008), borough (0.005), month (0.004). Weather features are last: temperature 0.004, temperature change 0.001, precipitation 0.001.
+
+**Conclusion:** weather drives how **often** crashes happen (the index), but adds little to how **severe** a single crash is. Place matters most, then time of day. This agrees with section 3.4 (Cramér's V: time and place far above weather).
+
+#### Output tables
+
+| Table | Contents |
+|---|---|
+| `gold.injury_predictions` | Every test crash with predicted probability, actual label and its features (borough, hour, condition) |
+| `gold.model_metrics` | Metrics of each candidate on validation and test, plus `dummy_prior` (naive) rows |
+| `gold.model_lift` | Actual injury share and lift by prediction decile |
+| `gold.model_feature_importance` | Permutation importance per feature |
+
+#### Using the registered model
+
+```python
+import mlflow
+model = mlflow.pyfunc.load_model("models:/workspace.default.injury_model@champion")
+proba = model.predict(features_df)   # probability of injury, one value per crash
+```
+
+The model is registered in `workspace.default`, because Free Edition gives no `CREATE MODEL` permission on `nyc_weather_risk.gold`. If registration fails, the notebook still logs the model in MLflow and prints its run URI.
+
+#### Limitations
+
+- **Place features come from the police report.** `off_street`, `at_intersection` and `road_type` are taken from the address fields of the NYPD record. How officers fill these fields may itself relate to injuries, so part of their strength can be a reporting artefact.
+- **Recording changes.** Recalibration follows a slow drift; a new sharp change in recording rules would need retraining.
+- **Reanalysis weather per grid cell** (section 2.10): local ice or puddles on a given street are not in the data.
+
+---
+
+### 4.4 Dashboard
+
+**Where.** Databricks → Dashboards → *NYC Weather Risk Index* ([published version](https://dbc-7c666cbf-a1bb.cloud.databricks.com/dashboardsv3/01f1f319a47a16ce8a1e4d204d5b780b/published)). Source: `dashboard/NYC Weather Risk Index.lvdash.json`; to recreate it in another workspace use Dashboards → Create → Import dashboard from file.
+
+All datasets are SQL queries over gold tables (`dashboard/dashboard_datasets.sql`). Widgets were generated with Genie from the prompts in `dashboard/dashboard_spec.md` and then adjusted by hand.
+
+#### Page 1: Data overview
+
+| Widget | What it shows |
+|---|---|
+| KPIs | Total crashes, injury share, last day in the data |
+| Crashes by month / by year | Trend; the current, incomplete month is left out |
+| Crash map | Where crashes concentrate |
+| Hour × day of week | Morning and evening peaks on weekdays, nights at weekends |
+| Top contributing factors | Main causes from police reports |
+| Data quality, pipeline runs | Results of `logs.quality_checks` and `logs.pipeline_runs` |
+
+#### Page 2: Weather risk analysis
+
+| Widget | What it shows |
+|---|---|
+| Citywide risk index | Index per condition with 95% intervals |
+| Weather × time of day heatmap | Index per condition and time of day; **borough filter** (default ALL NYC) |
+| Risk by borough, road users | Effect of weather per borough and for drivers, pedestrians, cyclists |
+| Risk calculator | Pick borough, condition and time of day → index for that combination |
+
+#### Page 3: Injury model
+
+| Widget | What it shows |
+|---|---|
+| Model vs naive baseline | Test metrics side by side |
+| ROC curve | Model against random guessing (the diagonal) |
+| Lift by decile | Injury share in each prediction decile against the average |
+| Feature importance | What the model relies on |
+| Prediction distribution | Spread of predicted probabilities |
+| Predicted vs actual by hour / by weather | The model reproduces the real pattern: lowest injury share at night, highest at 18–20 h |
+
+#### Refresh
+
+- **Page 1** reads `gold.crashes_weather` and the logs directly, so it is up to date after every daily run.
+- **Pages 2 and 3** read the tables of 06 and 07, which are not part of the daily job. Re-run `06_risk_index` and `07_injury_model` to refresh them (for example monthly, which also updates the model's recalibration).
+
+#### Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| Risk calculator is empty for a combination | Too few hours or crashes (`low_exposure`), or no matching dry strata | Use `ALL NYC` or a wider time of day; empty is better than an unreliable number |
+| A widget shows "dashboard variable unavailable" | Genie created a calculated field instead of using a column | Replace it with the plain dataset column |
+| A filter has no effect | Filter is bound to a different dataset | Bind it to the dataset of that widget (for the heatmap: `risk_heatmap.borough`) |
+| Pages 2–3 look outdated | 06/07 were not re-run | Run `06_risk_index`, then `07_injury_model` |
+
+---
+
+### 4.5 How to run
+
+1. Make sure the pipeline has run at least once, so `gold.crashes_weather`, `gold.weather_hourly` and `silver.weather_cells` exist.
+2. Run `notebooks/06_risk_index` top to bottom (a few minutes on serverless). The last cells print check queries: the dry row is always 1.00 and every index has an interval.
+3. Run `notebooks/07_injury_model` top to bottom. It logs every candidate to MLflow, registers the winner as `workspace.default.injury_model@champion`, writes the four model tables and finishes with a test prediction from the registered model.
+4. Open the dashboard and press **Refresh**.
+
+Both notebooks can be added to the daily job as extra tasks after `04_daily`, or scheduled separately (monthly is enough for the model).
 
 ---
 
