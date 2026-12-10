@@ -1,13 +1,16 @@
-# Runs on Databricks serverless, these come preinstalled there.
+# Runs on Databricks serverless (environment version 6), where these come preinstalled
+# except statsmodels, which the EDA notebook installs with %pip.
+
+# Pipeline
 pyspark
 delta-spark
 requests
-pyspark
-delta-spark
-requests
-numpy        
-pandas       
-matplotlib   
-scipy 
-%pip install statsmodels
-statsmodels 
+
+# Analysis, risk index and model
+numpy
+pandas
+matplotlib
+scipy
+statsmodels
+scikit-learn
+mlflow
